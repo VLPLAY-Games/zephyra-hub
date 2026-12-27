@@ -4,6 +4,9 @@
 #include <atomic>
 #include <future>
 static QString root;
+static const QString pagesAssets = "https://vlplay-games.github.io/zephyra-assets/index.json";
+static const QString rawAssets =
+    "https://raw.githubusercontent.com/VLPLAY-Games/zephyra-assets/main/index.json";
 static QString hubPath(QString version) { return root + "/hub/" + version + "/" + binary("zephyra-hub"); }
 static QJsonObject readJson(QString path) {
     QFile file(path);
@@ -79,8 +82,7 @@ class Hub : public QWidget {
             v = installed->currentText();
         for (auto value : catalog) {
             auto p = value.toObject();
-            if (p["kind"] != "toolchain" || p["host"] != host() || v.isEmpty() ||
-                p["engine"].toString().section('.', 0, 1) != v.section('.', 0, 1))
+            if (p["kind"] != "toolchain" || p["host"] != host() || v.isEmpty() || p["engine"] != v)
                 continue;
             auto row = new QListWidgetItem(label(p) + "   Beta", extras);
             row->setData(Qt::UserRole, p["id"].toString());
@@ -89,9 +91,10 @@ class Hub : public QWidget {
         }
     }
     void next() {
-        if (queue.empty() || queue.first()["kind"] != "assets")
+        if (destination.isEmpty() || (!queue.empty() && queue.first()["kind"] != "assets"))
             refresh();
         if (queue.empty()) {
+            destination.clear();
             error("Installation complete");
             return;
         }
@@ -182,7 +185,7 @@ class Hub : public QWidget {
         busy = true;
         QNetworkRequest req{QUrl(url)};
         req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-        req.setTransferTimeout(30000);
+        req.setTransferTimeout(url == pagesAssets ? 6000 : 30000);
         auto file = QSharedPointer<QTemporaryFile>::create(root + "/download-XXXXXX");
         if (!file->open()) {
             error("Cannot create temporary file");
@@ -203,7 +206,10 @@ class Hub : public QWidget {
             active = nullptr;
             reply->deleteLater();
             if (reply->error() != QNetworkReply::NoError) {
-                if (retries && reply->error() != QNetworkReply::OperationCanceledError)
+                if (index && url == pagesAssets && !cancelInstall) {
+                    status->setText("Trying asset repository...");
+                    download(rawAssets, limit, true);
+                } else if (retries && reply->error() != QNetworkReply::OperationCanceledError)
                     download(url, limit, index, retries - 1);
                 else
                     error(reply->errorString());
@@ -230,6 +236,8 @@ class Hub : public QWidget {
         auto item = available->currentData().toJsonObject();
         engine = mode == "engine" ? item["version"].toString() : installed->currentText();
         QStringList ids;
+        if (mode == "toolchain" && engine.isEmpty())
+            throw std::runtime_error("Select an installed engine first.");
         if (mode == "hub") {
             auto newest = QVersionNumber::fromString(HUB_VERSION);
             for (auto value : catalog) {
@@ -263,6 +271,8 @@ class Hub : public QWidget {
         qint64 size = 0;
         for (auto p : proposed) {
             auto kind = p["kind"].toString();
+            if (kind == "toolchain" && p["engine"] != engine)
+                throw std::runtime_error("Select plugins built for this engine patch.");
             if (kind != mode && !(mode == "engine" && kind == "toolchain"))
                 throw std::runtime_error("Unexpected dependency type");
             auto dest = slot(root, p, engine);
@@ -276,6 +286,7 @@ class Hub : public QWidget {
                                   details.join("\n") + "\nSpace required: " +
                                       QLocale().formattedDataSize(size)) != QMessageBox::Yes)
             return;
+        destination.clear();
         queue = proposed;
         controls->setEnabled(false);
         busy = true;
@@ -542,7 +553,8 @@ QProgressBar{border:0;background:#272728;max-height:5px}QProgressBar::chunk{back
         auto purchases = new QHBoxLayout;
         store->addLayout(purchases);
         button(purchases, "Refresh assets", [this] {
-            download("https://vlplay-games.github.io/zephyra-assets/index.json", 2097152, true);
+            cancelInstall = false;
+            download(pagesAssets, 2097152, true);
         });
         button(purchases, "Install local ZIP", [this] { addAssets(true); });
         button(purchases, "Install into project", [this] { addAssets(false); }, true);
