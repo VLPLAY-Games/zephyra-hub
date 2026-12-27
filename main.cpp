@@ -2,7 +2,7 @@
 #include <QtNetwork>
 #include <QtWidgets>
 #include <atomic>
-#include <future>
+#include <thread>
 static QString root;
 static const QString pagesAssets = "https://vlplay-games.github.io/zephyra-assets/index.json";
 static const QString rawAssets =
@@ -23,10 +23,15 @@ static QString label(QJsonObject p) {
 class Hub : public QWidget {
     QNetworkAccessManager net;
     std::atomic<bool> cancelInstall{false};
-    std::future<QString> work;
+    std::thread work;
+    std::atomic<bool> finished{false};
+    QString failure;
+  public:
+    ~Hub() override { if (work.joinable()) { cancelInstall = true; work.join(); } }
+  private:
     QTimer poll;
     void closeEvent(QCloseEvent *event) override {
-        if (work.valid()) {
+        if (work.joinable()) {
             cancelInstall = true;
             event->ignore();
             status->setText("Cancelling installation...");
@@ -126,28 +131,31 @@ class Hub : public QWidget {
             throw std::runtime_error("Downgrade blocked. Use Roll back instead.");
         cancelInstall = false;
         progress->setRange(0, 0);
+        finished = false;
+        failure.clear();
         work =
-            std::async(std::launch::async, [this, file, p, dest, keepAlive, version = engine]() -> QString {
+            std::thread([this, file, p, dest, keepAlive, version = engine]() {
                 try {
                     if (p["kind"] == "assets")
                         installAssets(file, p, dest, version, &cancelInstall);
                     else
                         install(file, p, dest, &cancelInstall);
-                    return {};
                 } catch (const std::exception &e) {
-                    return QString::fromUtf8(e.what());
+                    failure = QString::fromUtf8(e.what());
                 }
+                finished = true;
             });
         poll.start(50);
     } catch (const std::exception &e) {
         error(e.what());
     }
     void completed() try {
-        if (!work.valid() || work.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        if (!work.joinable() || !finished)
             return;
         poll.stop();
         progress->setRange(0, 100);
-        auto why = work.get();
+        work.join();
+        auto why = failure;
         if (!why.isEmpty()) {
             error(why);
             return;
