@@ -1,0 +1,65 @@
+#include "packages.h"
+#include <archive.h>
+#include <archive_entry.h>
+#define TEST(x)                                                                                              \
+    do {                                                                                                     \
+        if (!(x))                                                                                            \
+            qFatal("Failed: " #x);                                                                           \
+    } while (0)
+template <class F> bool rejects(F fn) {
+    try {
+        fn();
+        return false;
+    } catch (const std::exception &) {
+        return true;
+    }
+}
+void zip(QString path, QString name, QJsonObject &item) {
+    auto a = archive_write_new();
+    archive_write_set_format_zip(a);
+    TEST(archive_write_open_filename(a, QFile::encodeName(path)) == ARCHIVE_OK);
+    auto e = archive_entry_new();
+    archive_entry_set_pathname(e, name.toUtf8());
+    archive_entry_set_filetype(e, AE_IFREG);
+    archive_entry_set_perm(e, 0755);
+    archive_entry_set_size(e, 4);
+    TEST(archive_write_header(a, e) == ARCHIVE_OK);
+    TEST(archive_write_data(a, "test", 4) == 4);
+    archive_entry_free(e);
+    archive_write_free(a);
+    QFile f(path);
+    TEST(f.open(QIODevice::ReadOnly));
+    item["bytes"] = int(f.size());
+    item["sha256"] =
+        QString::fromLatin1(QCryptographicHash::hash(f.readAll(), QCryptographicHash::Sha256).toHex());
+}
+int main() {
+    QTemporaryDir root;
+    TEST(root.isValid());
+    QJsonObject p{
+        {"id", "engine"}, {"host", host()}, {"kind", "engine"}, {"version", "1.0.0"}, {"unpacked", 32}};
+    auto file = root.filePath("test.zip"), dest = slot(root.path(), p, {});
+    zip(file, binary("zephyra_editor"), p);
+    install(file, p, dest);
+    p["version"] = "1.0.12";
+    TEST(dest == slot(root.path(), p, {}));
+    install(file, p, dest);
+    TEST(QFileInfo(dest + ".previous/.hub.json").isFile());
+    p["version"] = "1.1.0";
+    TEST(dest != slot(root.path(), p, {}));
+    install(file, p, slot(root.path(), p, {}));
+    TEST(rejects([&] { branch("../2.0"); }));
+    p["sha256"] = "bad";
+    TEST(rejects([&] { install(file, p, dest); }));
+    zip(file, "../escape", p);
+    TEST(rejects([&] { install(file, p, dest); }));
+    TEST(!QFileInfo(root.filePath("engines/escape")).exists());
+    TEST(QFileInfo(dest + "/" + binary("zephyra_editor")).isFile());
+    QJsonObject plugin{{"id", "cross"},      {"kind", "toolchain"}, {"host", host()},
+                       {"version", "0.1.0"}, {"engine", "1.1.0"},   {"target", "linux"}};
+    TEST(resolve({p, plugin}, {"engine", "cross"}, "1.1.0").size() == 2);
+    TEST(rejects([&] { resolve({plugin}, {"cross"}, "1.0.0"); }));
+    plugin["dependencies"] = QJsonArray{"cross"};
+    TEST(rejects([&] { resolve({plugin}, {"cross"}, "1.1.0"); }));
+    return 0;
+}
