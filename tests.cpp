@@ -33,9 +33,46 @@ void zip(QString path, QString name, QJsonObject &item) {
     item["sha256"] =
         QString::fromLatin1(QCryptographicHash::hash(f.readAll(), QCryptographicHash::Sha256).toHex());
 }
-int main() {
+int main(int argc, char **argv) {
     QTemporaryDir root;
     TEST(root.isValid());
+    if (argc == 2) {
+        QFile f(QString::fromLocal8Bit(argv[1]));
+        TEST(f.open(QIODevice::ReadOnly));
+        auto catalog = QJsonDocument::fromJson(f.readAll()).object()["packages"].toArray();
+        QString version;
+        QStringList ids;
+        for (auto v : catalog) {
+            auto p = v.toObject();
+            if (p["host"] != host())
+                continue;
+            if (p["kind"] == "engine") {
+                ids.prepend(p["id"].toString());
+                version = p["version"].toString();
+            } else
+                ids << p["id"].toString();
+        }
+        TEST(!version.isEmpty());
+        for (auto item : resolve(catalog, ids, version)) {
+            auto file = QFileInfo(f).absolutePath() + "/" + item["url"].toString();
+            auto dest = slot(root.path(), item, version);
+            install(file, item, dest);
+            qInfo() << "Verified" << item["id"].toString();
+        }
+        auto engine = root.filePath("engines/" + branch(version));
+        for (auto target : {"native", "windows", "linux", "switch"}) {
+            if (!QFileInfo::exists(engine + "/sdk/" + target))
+                continue;
+            QProcess child;
+            child.setWorkingDirectory(engine);
+            child.start(engine + "/" + binary("zephyra_editor"),
+                        {"--build", "demo", "--release", "--target", target});
+            TEST(child.waitForFinished(60000));
+            qInfo() << child.readAllStandardOutput() << child.readAllStandardError();
+            TEST(child.exitStatus() == QProcess::NormalExit && child.exitCode() == 0);
+        }
+        return 0;
+    }
     QJsonObject p{
         {"id", "engine"}, {"host", host()}, {"kind", "engine"}, {"version", "1.0.0"}, {"unpacked", 32}};
     auto file = root.filePath("test.zip"), dest = slot(root.path(), p, {});
