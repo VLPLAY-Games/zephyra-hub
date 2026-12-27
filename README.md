@@ -1,6 +1,8 @@
 # Zephyra Hub
 
-Standalone desktop manager for Zephyra Engine. Apache-2.0. C++17, Qt Widgets and Network (Qt 5.15 or Qt 6), libarchive.
+Standalone desktop manager for Zephyra Engine. Apache-2.0. See [Native Hub 0.2 preview](#native-hub-02-preview) for the lightweight C++17 desktop build.
+
+## Legacy Qt build
 
 Build with `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release`, `cmake --build build -j4` and `ctest --test-dir build`. Install with `cmake --install build --prefix dist`. Supply the platform Qt runtime, plugins, TLS backend and libarchive. For a local test use **Open local catalog** and choose the generated index.json alongside its ZIP files. Only load catalogs from trusted sources. Catalogs authorize executable installation and the hash protects against archive corruption, not a compromised catalog.
 
@@ -19,3 +21,33 @@ Choose **Library** for installed versions, project search and opening a project.
 Select the project and matching engine, then open **Assets**. The catalog snapshot comes from the selected installation. **Refresh assets** queries the public asset catalog. **Install into project** downloads the selected archive. **Install local ZIP** uses the same checks offline. Packages must match the host and exact installed engine version, and the project must belong to that engine line. A legacy file without version metadata uses the selected engine. Dependency-bearing asset bundles are currently excluded. Close the project before installation and reopen it to refresh the editor index.
 
 For Windows, install to a fresh directory and run `cmake -DPREFIX=C:/msys64/ucrt64 -DOUT=C:/path/to/dist -P WindowsBundle.cmake` using a dedicated MSYS2 environment with one Qt installation. Run the staged executable with `--smoke` outside the development PATH. Keep the notices with local test packages.
+
+## Native Hub 0.2 preview
+
+Use the native C++17 build for current local tests. It uses Dear ImGui and
+Zephyra's platform and HTTPS implementations. The earlier Qt build remains
+available for comparison. Native Windows packages require no Qt, libarchive
+or MinGW runtime DLLs. Linux uses system X11, OpenGL, libcurl and libcrypto 3.
+Both require a working desktop OpenGL 3.3 driver.
+
+Build the matching Zephyra Engine targets `zephyra` and `imgui` first, then run
+
+```sh
+cmake -S native -B native-build -DENGINE=/absolute/Zephyra-Engine -DSDK=/absolute/Zephyra-Engine/build -DCMAKE_BUILD_TYPE=Release
+cmake --build native-build -j3
+cmake --install native-build --prefix dist
+```
+
+Use the same compiler and architecture for both builds. For MinGW use the
+POSIX thread variant. Choose **Browse** to select the local index, then
+**Open local catalog** in Engines & Plugins. Only open trusted indexes.
+Select optional toolchains before installing. In Updates, module packages
+require a matching modular engine. Close any running editor or game before
+updating. Hub checks both launchers after a module swap and restores the old
+file if either check fails. Roll back swaps in the previous file.
+
+Use `--smoke` for a short window test. With a trusted local catalog,
+`--check-packages /absolute/path/index.json` installs compatible packages
+in a temporary directory and runs the module checks. The native interface
+and its translations are still under development. Online engine packages
+depend on the availability of an official feed.

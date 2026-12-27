@@ -3,6 +3,37 @@
 #include <QtWidgets>
 #include <atomic>
 #include <thread>
+static QString translated(const QString &key, int lang) {
+    static const char *const strings[][3] = {
+    {"Cancel", "Отмена", "キャンセル"},
+    {"Library", "Библиотека", "ライブラリ"},
+    {"Assets", "Ассеты", "アセット"},
+    {"Updates", "Обновления", "更新"},
+    {"Engines & Plugins", "Движки и плагины", "エンジンとプラグイン"},
+    {"Open local catalog", "Открыть каталог", "カタログを開く"},
+    {"Launch editor", "Запустить редактор", "エディターを起動"},
+    {"+   Install engine", "+   Установить движок", "+   エンジンを追加"},
+    {"Add project", "Добавить проект", "プロジェクトを追加"},
+    {"Open project", "Открыть проект", "プロジェクトを開く"},
+    {"Install / Update", "Установить / обновить", "インストール・更新"},
+    {"Install plugins for selected engine", "Установить плагины", "プラグインをインストール"},
+    {"Roll back", "Откатить", "元に戻す"},
+    {"Remove engine", "Удалить движок", "エンジンを削除"},
+    {"Refresh assets", "Обновить список", "一覧を更新"},
+    {"Install local ZIP", "Установить из ZIP", "ZIPから追加"},
+    {"Install into project", "Установить в проект", "プロジェクトに追加"},
+    {"Refresh online", "Обновить каталог", "カタログを更新"},
+    {"Update Hub", "Обновить Hub", "Hubを更新"},
+    {"Retry remaining", "Повторить оставшиеся", "残りを再試行"},
+    {"ENGINE VERSIONS", "ВЕРСИИ ДВИЖКА", "エンジンのバージョン"},
+    {"MY PROJECTS", "МОИ ПРОЕКТЫ", "マイプロジェクト"},
+    {"AVAILABLE ENGINES    /    Select optional plugins before installation", "Доступные версии и дополнительные плагины", "利用可能なエンジンと追加プラグイン"},
+    };
+    if (lang == 1 || lang == 2)
+        for (auto &row : strings)
+            if (key == QLatin1String(row[0])) return QString::fromUtf8(row[lang]);
+    return key;
+}
 static QString root;
 static const QString pagesAssets = "https://vlplay-games.github.io/zephyra-assets/index.json";
 static const QString rawAssets =
@@ -422,6 +453,9 @@ QProgressBar{border:0;background:#272728;max-height:5px}QProgressBar::chunk{back
         title->setObjectName("brand");
         bar->addWidget(title);
         bar->addStretch();
+        auto language = new QComboBox;
+        language->addItems({"English", "Русский", "日本語"});
+        bar->addWidget(language);
         auto button = [this](QBoxLayout *row, QString name, auto fn, bool primary = false) {
             auto b = new QPushButton(name);
             if (primary)
@@ -599,6 +633,30 @@ QProgressBar{border:0;background:#272728;max-height:5px}QProgressBar::chunk{back
         });
         connect(&poll, &QTimer::timeout, this, [this] { completed(); });
         refresh();
+        auto translate = [this](int lang) {
+            for (auto *b : findChildren<QPushButton *>()) {
+                if (!b->property("key").isValid()) b->setProperty("key", b->text());
+                b->setText(translated(b->property("key").toString(), lang));
+            }
+            for (int i = 0; i < pages->count(); ++i) {
+                auto w = pages->widget(i);
+                if (!w->property("key").isValid()) w->setProperty("key", pages->tabText(i));
+                pages->setTabText(i, translated(w->property("key").toString(), lang));
+            }
+            for (auto *l : findChildren<QLabel *>()) {
+                if (!l->property("key").isValid() && translated(l->text(), 1) != l->text())
+                    l->setProperty("key", l->text());
+                if (l->property("key").isValid()) l->setText(translated(l->property("key").toString(), lang));
+            }
+        };
+        int lang = QSettings().value("language", 0).toInt();
+        if (lang < 0 || lang > 2) lang = 0;
+        language->setCurrentIndex(lang);
+        translate(lang);
+        connect(language, qOverload<int>(&QComboBox::currentIndexChanged), this, [translate](int i) {
+            QSettings().setValue("language", i);
+            translate(i);
+        });
         auto local = QSettings().value("catalog", qApp->applicationDirPath() + "/index.json").toString();
         QFile f(local);
         if (!local.isEmpty() && f.open(QIODevice::ReadOnly))
