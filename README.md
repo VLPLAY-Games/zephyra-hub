@@ -7,3 +7,7 @@ Build with `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release`, `cmake --build buil
 A schema 1 catalog lists packages with unique id, host (linux-x64 or windows-x64), kind (engine, toolchain or hub), version, url, bytes, unpacked, sha256 and dependencies (IDs). Toolchains also specify target and engine. Archives contain the installation tree at their root. Online catalogs use the official Pages origin and official GitHub release URLs. No public binary feed is required for local testing.
 
 Each major.minor line has its own slot. Patches replace that line and retain one previous installation. Close running editors first. Select compatible plugins before engine installation. Reinstall plugins after an engine replacement if omitted. Project folders are separate. Hub updates run from versioned folders and the original executable forwards to the activated version. Use **Update Hub** after loading a newer catalog.
+
+## Verification
+
+Run `build/package-tests /absolute/path/to/index.json` to install matching local packages in a temporary folder and export the demo for each installed target. Run `QT_QPA_PLATFORM=offscreen build/zephyra-hub --smoke` for a Linux startup check. Installation runs in a background worker. Cancelling an extraction discards staging files and leaves the active version intact.

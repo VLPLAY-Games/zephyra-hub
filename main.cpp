@@ -1,6 +1,8 @@
 #include "packages.h"
 #include <QtNetwork>
 #include <QtWidgets>
+#include <atomic>
+#include <future>
 static QString root;
 static QString hubPath(QString version) { return root + "/hub/" + version + "/" + binary("zephyra-hub"); }
 static QJsonObject readJson(QString path) {
@@ -17,6 +19,18 @@ static QString label(QJsonObject p) {
 }
 class Hub : public QWidget {
     QNetworkAccessManager net;
+    std::atomic<bool> cancelInstall{false};
+    std::future<QString> work;
+    QTimer poll;
+    void closeEvent(QCloseEvent *event) override {
+        if (work.valid()) {
+            cancelInstall = true;
+            event->ignore();
+            status->setText("Cancelling installation...");
+            return;
+        }
+        QWidget::closeEvent(event);
+    }
     QComboBox *installed = new QComboBox, *available = new QComboBox;
     QListWidget *extras = new QListWidget, *projects = new QListWidget;
     QLabel *status = new QLabel;
@@ -35,6 +49,8 @@ class Hub : public QWidget {
     }
     void refresh() {
         auto previous = installed->currentText();
+        if (previous.isEmpty())
+            previous = qEnvironmentVariable("ZEPHYRA_ENGINE_VERSION");
         installed->clear();
         QDir base(root + "/engines");
         for (auto line : base.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
@@ -54,6 +70,8 @@ class Hub : public QWidget {
     void options() {
         extras->clear();
         auto v = available->currentData().toJsonObject()["version"].toString();
+        if (!requested.isEmpty() && !installed->currentText().isEmpty())
+            v = installed->currentText();
         if (v.isEmpty())
             v = installed->currentText();
         for (auto value : catalog) {
@@ -90,14 +108,39 @@ class Hub : public QWidget {
         }
         download(url, qint64(p["bytes"].toDouble()), false);
     }
-    void activate(QString file) try {
+    void activate(QString file, QSharedPointer<QTemporaryFile> keepAlive = {}) try {
         auto p = queue.first();
         auto dest = slot(root, p, engine);
         auto v = p["version"].toString();
         if (p["kind"] == "engine" &&
             QVersionNumber::fromString(versionAt(dest)) > QVersionNumber::fromString(v))
             throw std::runtime_error("Downgrade blocked. Use Roll back instead.");
-        install(file, p, dest);
+        cancelInstall = false;
+        progress->setRange(0, 0);
+        work = std::async(std::launch::async, [this, file, p, dest, keepAlive]() -> QString {
+            try {
+                install(file, p, dest, &cancelInstall);
+                return {};
+            } catch (const std::exception &e) {
+                return QString::fromUtf8(e.what());
+            }
+        });
+        poll.start(50);
+    } catch (const std::exception &e) {
+        error(e.what());
+    }
+    void completed() try {
+        if (!work.valid() || work.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+            return;
+        poll.stop();
+        progress->setRange(0, 100);
+        auto why = work.get();
+        if (!why.isEmpty()) {
+            error(why);
+            return;
+        }
+        auto p = queue.first();
+        auto v = p["version"].toString();
         if (p["kind"] == "hub") {
             if (!QProcess::startDetached(hubPath(v), {"--activate"}))
                 throw std::runtime_error("Could not restart Hub. The previous version remains active.");
@@ -167,7 +210,7 @@ class Hub : public QWidget {
                 load(file->readAll(), {});
             } else {
                 file->close();
-                activate(file->fileName());
+                activate(file->fileName(), file);
             }
         });
     }
@@ -307,11 +350,13 @@ class Hub : public QWidget {
         auto cancel = new QPushButton("Cancel download");
         layout->addWidget(cancel);
         connect(cancel, &QPushButton::clicked, this, [this] {
+            cancelInstall = true;
             if (active)
                 active->abort();
         });
+        connect(&poll, &QTimer::timeout, this, [this] { completed(); });
         refresh();
-        auto local = QSettings().value("catalog").toString();
+        auto local = QSettings().value("catalog", qApp->applicationDirPath() + "/index.json").toString();
         QFile f(local);
         if (!local.isEmpty() && f.open(QIODevice::ReadOnly))
             load(f.read(2097152), QFileInfo(f).absolutePath());
@@ -319,6 +364,22 @@ class Hub : public QWidget {
     void launch(QStringList args) {
         if (installed->currentIndex() < 0)
             return;
+        if (!args.empty()) {
+            auto key =
+                "projectEngines/" +
+                QString::fromLatin1(
+                    QCryptographicHash::hash(args.first().toUtf8(), QCryptographicHash::Sha256).toHex());
+            auto previous = QSettings().value(key).toString();
+            auto line = installed->currentData().toString();
+            if (!previous.isEmpty() && previous != line &&
+                QMessageBox::question(this, "Change engine line",
+                                      "Open " + args.first() + " with " + line + " instead of " + previous +
+                                          "? Back up the project first. Hub will not migrate any files.") !=
+                    QMessageBox::Yes)
+                return;
+            QSettings().setValue(key, line);
+        }
+        qputenv("ZEPHYRA_ENGINE_VERSION", installed->currentText().toUtf8());
         qputenv("ZEPHYRA_HUB", qApp->applicationFilePath().toUtf8());
         auto path = editor(installed->currentData().toString());
         if (!QProcess::startDetached(path, args, QFileInfo(path).absolutePath()))
@@ -329,6 +390,16 @@ class Hub : public QWidget {
             return;
         auto path = root + "/engines/" + installed->currentData().toString();
         auto prev = path + ".previous";
+        if (QFileInfo(path).isSymLink() || QFileInfo(prev).isSymLink() ||
+            !QFileInfo(path + "/.hub.json").isFile()) {
+            error("Only managed installations can be changed");
+            return;
+        }
+        QLockFile lock(path + ".lock");
+        if (!lock.tryLock()) {
+            error("Engine installation busy");
+            return;
+        }
         if (QMessageBox::question(this, "Confirm", (rollback ? "Roll back " : "Remove ") + path + "?") !=
             QMessageBox::Yes)
             return;
@@ -359,7 +430,9 @@ int main(int argc, char **argv) {
     QDir().mkpath(root);
     auto args = app.arguments();
     QSettings settings;
-    if (args.contains("--activate"))
+    if (args.contains("--activate") &&
+        QFileInfo(app.applicationFilePath()) == QFileInfo(hubPath(HUB_VERSION)) &&
+        versionAt(app.applicationDirPath()) == HUB_VERSION)
         settings.setValue("active", HUB_VERSION);
     auto current = settings.value("active").toString();
     if (QVersionNumber::fromString(current) > QVersionNumber::fromString(HUB_VERSION) &&

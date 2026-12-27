@@ -64,7 +64,7 @@ QList<QJsonObject> resolve(QJsonArray catalog, QStringList ids, QString engine) 
         visit(id);
     return result;
 }
-void unpack(QString file, QString stage, qint64 limit) {
+void unpack(QString file, QString stage, qint64 limit, const std::atomic<bool> *cancel) {
     std::unique_ptr<archive, decltype(&archive_read_free)> ar(archive_read_new(), archive_read_free);
     auto a = ar.get();
     archive_read_support_format_zip(a);
@@ -77,6 +77,7 @@ void unpack(QString file, QString stage, qint64 limit) {
     archive_entry *e = nullptr;
     int status, count = 0;
     while ((status = archive_read_next_header(a, &e)) == ARCHIVE_OK) {
+        check(!cancel || !*cancel, "Installation cancelled");
         check(++count <= 100000 && !archive_entry_symlink(e) && !archive_entry_hardlink(e), "Unsafe entry");
         QString path = QString::fromUtf8(archive_entry_pathname_utf8(e));
         if (path.endsWith('/'))
@@ -129,7 +130,7 @@ void swapInstall(QString source, QString dest) {
         check(false, "Could not activate package");
     }
 }
-void install(QString file, QJsonObject item, QString dest) {
+void install(QString file, QJsonObject item, QString dest, const std::atomic<bool> *cancel) {
     QFile in(file);
     QCryptographicHash hash(QCryptographicHash::Sha256);
     check(in.open(QIODevice::ReadOnly) && in.size() == item["bytes"].toDouble() && hash.addData(&in) &&
@@ -144,7 +145,7 @@ void install(QString file, QJsonObject item, QString dest) {
     check(temp.isValid() && limit > 0 && limit <= 8589934592. &&
               QStorageInfo(parent).bytesAvailable() >= limit,
           "Insufficient staging space");
-    unpack(file, temp.path(), qint64(limit));
+    unpack(file, temp.path(), qint64(limit), cancel);
     auto kind = item["kind"].toString();
     auto entry = kind == "engine" ? binary("zephyra_editor")
                  : kind == "hub"  ? binary("zephyra-hub")
@@ -157,5 +158,6 @@ void install(QString file, QJsonObject item, QString dest) {
               receipt.flush(),
           "Cannot save receipt");
     receipt.close();
+    check(!cancel || !*cancel, "Installation cancelled");
     swapInstall(temp.path(), dest);
 }
