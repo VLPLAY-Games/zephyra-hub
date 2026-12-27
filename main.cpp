@@ -61,6 +61,8 @@ class Hub : public QWidget {
             if (v.section('.', 0, 1) == line && QFileInfo(editor(line)).isExecutable())
                 installed->addItem(v, line);
         }
+        if (installed->count() && installed->currentIndex() < 0)
+            installed->setCurrentIndex(0);
         if (!previous.isEmpty())
             for (int i = 0; i < installed->count(); ++i)
                 if (installed->itemData(i) == previous.section('.', 0, 1))
@@ -394,9 +396,9 @@ QPushButton,QComboBox,QLineEdit{padding:9px 14px;background:#29292c;border:0;bor
 QPushButton:hover{background:#404044}
 QPushButton#primary{background:#ffc33b;color:#121215;font-weight:bold}
 QPushButton#primary:hover{background:#ffda80}
-QListWidget{border:0;padding:6px}
-QListWidget::item{padding:10px;background:#212124;border:1px solid #303034;border-radius:5px}
-QListWidget::item:selected{border-color:#ffc33b;background:#353536}
+QListWidget{selection-color:#fff;border:0;padding:6px}
+QListWidget::item{color:#efeff1;padding:10px;background:#212124;border:1px solid #303034;border-radius:5px}
+QListWidget::item:selected{color:#fff;border-color:#ffc33b;background:#353536}
 QProgressBar{border:0;background:#272728;max-height:5px}QProgressBar::chunk{background:#ffc33b}
 )");
         auto layout = new QVBoxLayout(this);
