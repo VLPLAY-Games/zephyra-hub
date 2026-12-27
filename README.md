@@ -11,3 +11,11 @@ Each major.minor line has its own slot. Patches replace that line and retain one
 ## Verification
 
 Run `build/package-tests /absolute/path/to/index.json` to install matching local packages in a temporary folder and export the demo for each installed target. Run `QT_QPA_PLATFORM=offscreen build/zephyra-hub --smoke` for a Linux startup check. Installation runs in a background worker. Cancelling an extraction discards staging files and leaves the active version intact.
+
+## Library and assets
+
+Choose **Library** for installed versions, project search and opening a project. **Launch editor** opens the project browser where new projects are created. Hub reads the editor's recent project list on focus and merges it with manually added projects. Place an optional `Thumbnail.png` in the project directory for its tile.
+
+Select the project and matching engine, then open **Assets**. The catalog snapshot comes from the selected installation. **Refresh assets** queries the public asset catalog. **Install into project** downloads the selected archive. **Install local ZIP** uses the same checks offline. Packages must match the host and exact installed engine version, and the project must belong to that engine line. A legacy file without version metadata uses the selected engine. Dependency-bearing asset bundles are currently excluded. Close the project before installation and reopen it to refresh the editor index.
+
+For Windows, install to a fresh directory and run `cmake -DPREFIX=C:/msys64/ucrt64 -DOUT=C:/path/to/dist -P WindowsBundle.cmake` using a dedicated MSYS2 environment with one Qt installation. Run the staged executable with `--smoke` outside the development PATH. Keep the notices with local test packages.

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(ZephyraHub VERSION 0.1.0 LANGUAGES CXX)
+project(ZephyraHub VERSION 0.1.1 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Widgets Network)
 find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets Network)
@@ -15,3 +15,5 @@ target_link_libraries(package-tests PRIVATE Qt${QT_VERSION_MAJOR}::Core LibArchi
 add_test(NAME packages COMMAND package-tests)
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/version.txt" "${PROJECT_VERSION}\n")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/version.txt" DESTINATION .)
+add_test(NAME library COMMAND zephyra-hub --smoke)
+set_tests_properties(library PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/test-config;XDG_DATA_HOME=${CMAKE_BINARY_DIR}/test-data" TIMEOUT 20)

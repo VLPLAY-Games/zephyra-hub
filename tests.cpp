@@ -36,6 +36,19 @@ void zip(QString path, QString name, QJsonObject &item) {
 int main(int argc, char **argv) {
     QTemporaryDir root;
     TEST(root.isValid());
+    if (argc == 3) {
+        QFile index(QString::fromLocal8Bit(argv[1]));
+        TEST(index.open(QIODevice::ReadOnly));
+        auto p = QJsonDocument::fromJson(index.readAll()).object()["packages"].toArray().first().toObject();
+        QFile project(root.filePath("Test.zproject"));
+        TEST(project.open(QIODevice::WriteOnly));
+        project.write("ZPROJECT 1\nengine \"0.1.0\"\n");
+        project.close();
+        installAssets(QString::fromLocal8Bit(argv[2]), p, root.path(), "0.1.0");
+        TEST(QFileInfo(root.filePath("Assets/Starter/LICENSE")).isFile());
+        TEST(QFileInfo(root.filePath("Assets/Starter/sprite2d/Demo.png")).isFile());
+        return 0;
+    }
     if (argc == 2) {
         QFile f(QString::fromLocal8Bit(argv[1]));
         TEST(f.open(QIODevice::ReadOnly));
@@ -98,5 +111,30 @@ int main(int argc, char **argv) {
     TEST(rejects([&] { resolve({plugin}, {"cross"}, "1.0.0"); }));
     plugin["dependencies"] = QJsonArray{"cross"};
     TEST(rejects([&] { resolve({plugin}, {"cross"}, "1.1.0"); }));
+    auto project = root.filePath("Game");
+    TEST(QDir().mkpath(project));
+    QFile descriptor(project + "/Demo.zproject");
+    TEST(descriptor.open(QIODevice::WriteOnly));
+    descriptor.write("ZPROJECT 1\nname \"My Game\"\nengine \"1.0.0\"\n");
+    descriptor.close();
+    TEST(readProject(project).name == "My Game");
+    QJsonObject assets{{"kind", "assets"},
+                       {"engine", "1.0.2"},
+                       {"hosts", QJsonArray{host()}},
+                       {"dependencies", QJsonArray{}},
+                       {"folder", "Sample"}};
+    zip(file, "Assets/Sample/mesh.obj", assets);
+    TEST(rejects([&] { installAssets(file, assets, project, "1.1.0"); }));
+    auto bad = assets;
+    bad["engine"] = "1.1.0";
+    TEST(rejects([&] { installAssets(file, bad, project, "1.1.0"); }));
+    bad = assets;
+    bad["sha256"] = "bad";
+    TEST(rejects([&] { installAssets(file, bad, project, "1.0.2"); }));
+    std::atomic<bool> stop{true};
+    TEST(rejects([&] { installAssets(file, assets, project, "1.0.2", &stop); }));
+    installAssets(file, assets, project, "1.0.2");
+    TEST(rejects([&] { installAssets(file, assets, project, "1.0.2"); }));
+    TEST(QFileInfo(project + "/Assets/Sample/mesh.obj").size() == 4);
     return 0;
 }

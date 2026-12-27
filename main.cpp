@@ -58,7 +58,10 @@ class Hub : public QWidget {
             if (v.section('.', 0, 1) == line && QFileInfo(editor(line)).isExecutable())
                 installed->addItem(v, line);
         }
-        installed->setCurrentText(previous);
+        if (!previous.isEmpty())
+            for (int i = 0; i < installed->count(); ++i)
+                if (installed->itemData(i) == previous.section('.', 0, 1))
+                    installed->setCurrentIndex(i);
         available->clear();
         for (auto value : catalog) {
             auto p = value.toObject();
@@ -86,7 +89,8 @@ class Hub : public QWidget {
         }
     }
     void next() {
-        refresh();
+        if (queue.empty() || queue.first()["kind"] != "assets")
+            refresh();
         if (queue.empty()) {
             error("Installation complete");
             return;
@@ -110,21 +114,25 @@ class Hub : public QWidget {
     }
     void activate(QString file, QSharedPointer<QTemporaryFile> keepAlive = {}) try {
         auto p = queue.first();
-        auto dest = slot(root, p, engine);
+        auto dest = p["kind"] == "assets" ? destination : slot(root, p, engine);
         auto v = p["version"].toString();
         if (p["kind"] == "engine" &&
             QVersionNumber::fromString(versionAt(dest)) > QVersionNumber::fromString(v))
             throw std::runtime_error("Downgrade blocked. Use Roll back instead.");
         cancelInstall = false;
         progress->setRange(0, 0);
-        work = std::async(std::launch::async, [this, file, p, dest, keepAlive]() -> QString {
-            try {
-                install(file, p, dest, &cancelInstall);
-                return {};
-            } catch (const std::exception &e) {
-                return QString::fromUtf8(e.what());
-            }
-        });
+        work =
+            std::async(std::launch::async, [this, file, p, dest, keepAlive, version = engine]() -> QString {
+                try {
+                    if (p["kind"] == "assets")
+                        installAssets(file, p, dest, version, &cancelInstall);
+                    else
+                        install(file, p, dest, &cancelInstall);
+                    return {};
+                } catch (const std::exception &e) {
+                    return QString::fromUtf8(e.what());
+                }
+            });
         poll.start(50);
     } catch (const std::exception &e) {
         error(e.what());
@@ -207,7 +215,11 @@ class Hub : public QWidget {
             }
             if (index) {
                 file->seek(0);
-                load(file->readAll(), {});
+                if (url.contains("/zephyra-assets/")) {
+                    error("Asset catalog refreshed");
+                    loadAssets(QJsonDocument::fromJson(file->readAll()).object());
+                } else
+                    load(file->readAll(), {});
             } else {
                 file->close();
                 activate(file->fileName(), file);
@@ -272,83 +284,292 @@ class Hub : public QWidget {
         error(e.what());
     }
 
+    QTabWidget *pages = new QTabWidget;
+    QComboBox *assets = new QComboBox;
+    QLabel *description = new QLabel, *preview = new QLabel;
+    QLineEdit *search = new QLineEdit;
+    QString destination;
+    QString selectedProject() const {
+        auto row = projects->currentItem();
+        return row && !row->isHidden() ? row->data(Qt::UserRole).toString() : QString();
+    }
+    void reloadProjects(QString select = {}) {
+        if (select.isEmpty())
+            select = selectedProject();
+        auto list = recentPaths() + QSettings().value("projects").toStringList();
+        projects->clear();
+        QSet<QString> seen;
+        for (auto path : list) {
+            auto p = readProject(path);
+            if (p.path.isEmpty() || seen.contains(p.path))
+                continue;
+            seen.insert(p.path);
+            QIcon icon(p.path + "/Thumbnail.png");
+            if (!QFileInfo(p.path + "/Thumbnail.png").isFile())
+                icon = windowIcon();
+            auto row = new QListWidgetItem(icon, p.name + "\n" + (p.version.isEmpty() ? "Legacy" : p.version),
+                                           projects);
+            row->setData(Qt::UserRole, p.path);
+            row->setToolTip(p.path);
+            row->setHidden(!p.name.contains(search->text(), Qt::CaseInsensitive));
+            if (select == p.path)
+                projects->setCurrentItem(row);
+        }
+    }
+    void loadAssets(QJsonObject doc) {
+        if (doc["schema"] != 1 || !doc["packages"].isArray()) {
+            status->setText("Invalid asset catalog");
+            return;
+        }
+        assets->clear();
+        for (auto v : doc["packages"].toArray()) {
+            auto p = v.toObject();
+            if (p["kind"] == "assets" && p["engine"] == installed->currentText() &&
+                p["hosts"].toArray().contains(host()) && p["dependencies"].toArray().isEmpty())
+                assets->addItem(p["name"].toString() + "   " + label(p), p);
+        }
+        if (!assets->count())
+            description->setText("No compatible assets in this catalog.");
+    }
+    void addAssets(bool offline) {
+        auto p = assets->currentData().toJsonObject();
+        auto project = readProject(selectedProject());
+        if (p.isEmpty() || project.path.isEmpty()) {
+            error("Select a project and a compatible package first.");
+            return;
+        }
+        engine = installed->currentText();
+        if (!project.version.isEmpty() &&
+            project.version.section('.', 0, 1) != installed->currentData().toString()) {
+            error("Select an engine matching the project's major.minor version.");
+            return;
+        }
+        QString zip;
+        if (offline) {
+            zip = QFileDialog::getOpenFileName(this, "Asset archive", {}, "Archive (*.zip)");
+            if (zip.isEmpty())
+                return;
+        } else if (!p["url"].toString().startsWith(
+                       "https://github.com/VLPLAY-Games/zephyra-assets/releases/download/")) {
+            error("Unknown asset source");
+            return;
+        }
+        if (QMessageBox::question(this, "Install into project",
+                                  label(p) + "\n" + project.path + "\nEngine " + engine + "\n" +
+                                      p["license"].toString()) != QMessageBox::Yes)
+            return;
+        destination = project.path;
+        queue = {p};
+        busy = true;
+        controls->setEnabled(false);
+        if (offline)
+            activate(zip);
+        else
+            next();
+    }
+
   public:
     Hub(QString target) : requested(target) {
         setWindowTitle("Zephyra Hub " HUB_VERSION);
         setWindowIcon(QIcon(qApp->applicationDirPath() + "/icon.png"));
-        resize(760, 660);
-        setStyleSheet(
-            "QWidget{background:#171924;color:#f1f1f8;font-size:14px} "
-            "QPushButton,QComboBox{padding:8px;background:#35384a;border-radius:5px} "
-            "QPushButton:hover{background:#70526e} QListWidget{background:#222534;border:0;padding:8px} "
-            "QProgressBar::chunk{background:#ef96bd}");
+        resize(1060, 730);
+        setStyleSheet(R"(
+QWidget{background:#141415;color:#efeff1;font:14px 'Segoe UI','DejaVu Sans'}
+QLabel#brand{font-size:20px;font-weight:bold}
+QTabWidget::pane{border:0;border-top:1px solid #383839}
+QTabBar::tab{padding:14px 24px;color:#aaa;border-bottom:3px solid transparent}
+QTabBar::tab:selected{color:white;background:#232325;border-bottom-color:#ffc33b}
+QPushButton,QComboBox,QLineEdit{padding:9px 14px;background:#29292c;border:0;border-radius:4px}
+QPushButton:hover{background:#404044}
+QPushButton#primary{background:#ffc33b;color:#121215;font-weight:bold}
+QPushButton#primary:hover{background:#ffda80}
+QListWidget{border:0;padding:6px}
+QListWidget::item{padding:10px;background:#212124;border:1px solid #303034;border-radius:5px}
+QListWidget::item:selected{border-color:#ffc33b;background:#353536}
+QProgressBar{border:0;background:#272728;max-height:5px}QProgressBar::chunk{background:#ffc33b}
+)");
         auto layout = new QVBoxLayout(this);
         layout->addWidget(controls);
-        auto grid = new QGridLayout(controls);
-        auto button = [&](int row, int col, QString text, auto fn) {
-            auto b = new QPushButton(text);
-            grid->addWidget(b, row, col);
+        auto outer = new QVBoxLayout(controls);
+        outer->setSpacing(16);
+        auto bar = new QHBoxLayout;
+        outer->addLayout(bar);
+        auto logo = new QLabel;
+        logo->setPixmap(windowIcon().pixmap(42, 42));
+        bar->addWidget(logo);
+        auto title = new QLabel("Zephyra");
+        title->setObjectName("brand");
+        bar->addWidget(title);
+        bar->addStretch();
+        auto button = [this](QBoxLayout *row, QString name, auto fn, bool primary = false) {
+            auto b = new QPushButton(name);
+            if (primary)
+                b->setObjectName("primary");
+            row->addWidget(b);
             connect(b, &QPushButton::clicked, this, fn);
         };
-        grid->addWidget(new QLabel("<b>Zephyra</b>    /    " + host()), 0, 0);
-        button(0, 1, "Open local catalog", [this] {
+        button(bar, "Open local catalog", [this] {
             auto name = QFileDialog::getOpenFileName(this, "Trusted package catalog", {}, "Catalog (*.json)");
-            if (name.isEmpty())
-                return;
             QFile f(name);
-            if (f.open(QIODevice::ReadOnly)) {
+            if (!name.isEmpty() && f.open(QIODevice::ReadOnly)) {
                 QSettings().setValue("catalog", name);
                 load(f.read(2097152), QFileInfo(f).absolutePath());
             }
         });
-        button(0, 2, "Refresh online",
-               [this] { download("https://vlplay-games.github.io/zephyra-hub/index.json", 2097152, true); });
-        grid->addWidget(new QLabel("Engines   /   Updates replace patches within one major.minor line"), 1, 0,
-                        1, 3);
-        grid->addWidget(available, 2, 0, 1, 2);
-        button(2, 2, "Install / Update", [this] { plan("engine"); });
-        grid->addWidget(new QLabel("Optional build plugins"), 3, 0);
-        grid->addWidget(extras, 4, 0, 1, 3);
-        grid->addWidget(new QLabel("Installed engines"), 5, 0);
-        grid->addWidget(installed, 6, 0);
-        button(6, 1, "Install plugins", [this] { plan("toolchain"); });
-        button(6, 2, "Launch editor", [this] { launch({}); });
-        button(7, 0, "Roll back", [this] { manage(true); });
-        button(7, 1, "Remove engine", [this] { manage(false); });
-        button(7, 2, "Update Hub", [this] { plan("hub"); });
-        grid->addWidget(new QLabel("Projects   /   Open with selected engine"), 8, 0, 1, 3);
-        grid->addWidget(projects, 9, 0, 1, 3);
-        projects->addItems(QSettings().value("projects").toStringList());
-        button(10, 0, "Add project", [this] {
+        bar->addWidget(installed);
+        button(bar, "Launch editor", [this] { launch({}); }, true);
+        outer->addWidget(pages, 1);
+        auto page = [this](QString name) {
+            auto w = new QWidget;
+            pages->addTab(w, name);
+            auto column = new QVBoxLayout(w);
+            column->setSpacing(14);
+            return column;
+        };
+        auto library = page("Library");
+        auto plugins = page("Engines & Plugins");
+        auto store = page("Assets");
+        auto settings = page("Updates");
+        auto engines = new QHBoxLayout;
+        library->addLayout(engines);
+        engines->addWidget(new QLabel("ENGINE VERSIONS"));
+        engines->addStretch();
+        button(engines, "+   Install engine", [this] { pages->setCurrentIndex(1); }, true);
+        installed->setPlaceholderText("Select engine");
+        auto versions = new QListWidget;
+        versions->setMovement(QListView::Static);
+        versions->setViewMode(QListView::IconMode);
+        versions->setIconSize({48, 48});
+        versions->setSpacing(5);
+        versions->setFixedHeight(125);
+        library->addWidget(versions);
+        auto sync = [this, versions] {
+            if (versions->count() == installed->count() && installed->currentIndex() >= 0 &&
+                versions->item(installed->currentIndex())->text() == installed->currentText()) {
+                versions->setCurrentRow(installed->currentIndex());
+                return;
+            }
+            versions->clear();
+            for (int i = 0; i < installed->count(); ++i)
+                new QListWidgetItem(windowIcon(), installed->itemText(i), versions);
+            versions->setCurrentRow(installed->currentIndex());
+        };
+        connect(installed, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, sync] {
+            sync();
+            options();
+            if (installed->currentIndex() >= 0)
+                loadAssets(readJson(QFileInfo(editor(installed->currentData().toString())).absolutePath() +
+                                    "/assets/catalog/index.json"));
+            else
+                assets->clear();
+        });
+        connect(installed->model(), &QAbstractItemModel::rowsInserted, this, [sync] { sync(); });
+        connect(versions, &QListWidget::itemClicked, this,
+                [this, versions](QListWidgetItem *it) { installed->setCurrentIndex(versions->row(it)); });
+        auto tools = new QHBoxLayout;
+        library->addLayout(tools);
+        tools->addWidget(new QLabel("MY PROJECTS"));
+        tools->addStretch();
+        search->setPlaceholderText("Search projects");
+        tools->addWidget(search);
+        button(tools, "Add project", [this] {
             auto file = QFileDialog::getOpenFileName(this, "Select project", {}, "Projects (*.zproject)");
             if (file.isEmpty())
                 return;
-            auto path = QFileInfo(file).absolutePath();
+            auto path = QFileInfo(file).canonicalPath();
             auto list = QSettings().value("projects").toStringList();
             if (!list.contains(path)) {
                 list << path;
-                projects->addItem(path);
                 QSettings().setValue("projects", list);
             }
+            search->clear();
+            reloadProjects(path);
         });
-        button(10, 1, "Open project", [this] {
-            if (projects->currentItem())
-                launch({projects->currentItem()->text()});
+        auto open = [this] {
+            if (!selectedProject().isEmpty())
+                launch({selectedProject()});
+        };
+        button(tools, "Open project", open);
+        projects->setViewMode(QListView::IconMode);
+        projects->setMovement(QListView::Static);
+        projects->setResizeMode(QListView::Adjust);
+        projects->setIconSize({88, 88});
+        projects->setGridSize({165, 160});
+        projects->setSpacing(6);
+        library->addWidget(projects, 1);
+        connect(projects, &QListWidget::itemDoubleClicked, this, open);
+        connect(search, &QLineEdit::textChanged, this, [this] { reloadProjects(); });
+        connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState s) {
+            if (s == Qt::ApplicationActive && !busy && pages->currentIndex() == 0)
+                reloadProjects();
         });
-        button(10, 2, "Retry remaining", [this] {
-            if (!queue.empty()) {
+        reloadProjects();
+        plugins->addWidget(
+            new QLabel("AVAILABLE ENGINES    /    Select optional plugins before installation"));
+        plugins->addWidget(available);
+        plugins->addWidget(extras);
+        auto actions = new QHBoxLayout;
+        plugins->addLayout(actions);
+        button(actions, "Install / Update", [this] { plan("engine"); }, true);
+        button(actions, "Install plugins for selected engine", [this] { plan("toolchain"); });
+        button(actions, "Roll back", [this] { manage(true); });
+        button(actions, "Remove engine", [this] { manage(false); });
+        auto targetLabel = new QLabel;
+        targetLabel->setTextFormat(Qt::PlainText);
+        store->addWidget(targetLabel);
+        store->addWidget(assets);
+        preview->setAlignment(Qt::AlignCenter);
+        store->addWidget(preview, 1);
+        description->setWordWrap(true);
+        description->setTextFormat(Qt::PlainText);
+        store->addWidget(description);
+        connect(assets, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] {
+            auto p = assets->currentData().toJsonObject();
+            description->setText(p["description"].toString() + "\n" + p["license"].toString());
+            preview->clear();
+            auto id = p["id"].toString();
+            if (QRegularExpression("^[a-zA-Z0-9_.-]+$").match(id).hasMatch()) {
+                QPixmap image(QFileInfo(editor(installed->currentData().toString())).absolutePath() +
+                              "/assets/catalog/" + id + ".png");
+                if (!image.isNull())
+                    preview->setPixmap(image.scaled(320, 210, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            }
+        });
+        connect(pages, &QTabWidget::currentChanged, this, [this, targetLabel](int) {
+            targetLabel->setText(selectedProject().isEmpty() ? "Select a project in Library"
+                                                             : selectedProject());
+        });
+        auto purchases = new QHBoxLayout;
+        store->addLayout(purchases);
+        button(purchases, "Refresh assets", [this] {
+            download("https://vlplay-games.github.io/zephyra-assets/index.json", 2097152, true);
+        });
+        button(purchases, "Install local ZIP", [this] { addAssets(true); });
+        button(purchases, "Install into project", [this] { addAssets(false); }, true);
+        settings->addWidget(new QLabel("Zephyra Hub " HUB_VERSION "    /    " + host()));
+        button(settings, "Refresh online",
+               [this] { download("https://vlplay-games.github.io/zephyra-hub/index.json", 2097152, true); });
+        button(settings, "Update Hub", [this] { plan("hub"); });
+        settings->addStretch();
+        if (!target.isEmpty())
+            pages->setCurrentIndex(1);
+        connect(available, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { options(); });
+        status->setTextFormat(Qt::PlainText);
+        status->setWordWrap(true);
+        progress->setTextVisible(false);
+        layout->addWidget(progress);
+        auto footer = new QHBoxLayout;
+        layout->addLayout(footer);
+        footer->addWidget(status, 1);
+        button(footer, "Retry remaining", [this] {
+            if (!queue.empty() && !busy) {
                 busy = true;
                 controls->setEnabled(false);
                 next();
             }
         });
-        connect(available, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { options(); });
-        status->setTextFormat(Qt::PlainText);
-        status->setWordWrap(true);
-        layout->addWidget(status);
-        layout->addWidget(progress);
-        auto cancel = new QPushButton("Cancel download");
-        layout->addWidget(cancel);
+        auto cancel = new QPushButton("Cancel");
+        footer->addWidget(cancel);
         connect(cancel, &QPushButton::clicked, this, [this] {
             cancelInstall = true;
             if (active)
@@ -362,14 +583,18 @@ class Hub : public QWidget {
             load(f.read(2097152), QFileInfo(f).absolutePath());
     }
     void launch(QStringList args) {
-        if (installed->currentIndex() < 0)
+        if (installed->currentIndex() < 0) {
+            error("Install an engine in Engines & Plugins first.");
             return;
+        }
         if (!args.empty()) {
             auto key =
                 "projectEngines/" +
                 QString::fromLatin1(
                     QCryptographicHash::hash(args.first().toUtf8(), QCryptographicHash::Sha256).toHex());
             auto previous = QSettings().value(key).toString();
+            if (previous.isEmpty())
+                previous = readProject(args.first()).version.section('.', 0, 1);
             auto line = installed->currentData().toString();
             if (!previous.isEmpty() && previous != line &&
                 QMessageBox::question(this, "Change engine line",

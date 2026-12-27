@@ -161,3 +161,64 @@ void install(QString file, QJsonObject item, QString dest, const std::atomic<boo
     check(!cancel || !*cancel, "Installation cancelled");
     swapInstall(temp.path(), dest);
 }
+
+Project readProject(QString path) {
+    if (path.isEmpty())
+        return {};
+    QDir dir(path);
+    auto files = dir.entryList({"*.zproject"}, QDir::Files);
+    if (files.size() != 1)
+        return {};
+    QFile f(dir.filePath(files.first()));
+    if (!f.open(QIODevice::ReadOnly) || f.readLine().trimmed() != "ZPROJECT 1")
+        return {};
+    Project p{dir.canonicalPath(), dir.dirName(), {}};
+    while (!f.atEnd()) {
+        auto line = QString::fromUtf8(f.readLine()).trimmed();
+        if (line.startsWith("name "))
+            p.name = line.section('"', 1, 1);
+        if (line.startsWith("engine "))
+            p.version = line.section('"', 1, 1);
+    }
+    return p;
+}
+QStringList recentPaths() {
+#ifdef Q_OS_WIN
+    QFile f(qEnvironmentVariable("APPDATA") + "/Zephyra/recent.txt");
+#else
+    QFile f(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/zephyra/recent.txt");
+#endif
+    QStringList paths;
+    if (f.open(QIODevice::ReadOnly))
+        while (!f.atEnd())
+            paths << QString::fromUtf8(f.readLine()).section('\t', 0, 0);
+    return paths;
+}
+void installAssets(QString file, QJsonObject item, QString project, QString engine,
+                   const std::atomic<bool> *cancel) {
+    auto p = readProject(project);
+    check(!p.path.isEmpty() && (p.version.isEmpty() || branch(p.version) == branch(engine)) &&
+              item["engine"] == engine && item["kind"] == "assets" &&
+              item["hosts"].toArray().contains(host()) && item["dependencies"].isArray() &&
+              item["dependencies"].toArray().isEmpty(),
+          "Incompatible project or asset package");
+    auto name = item["folder"].toString();
+    check(QRegularExpression("^[a-zA-Z0-9_-]{1,96}$").match(name).hasMatch(), "Invalid folder");
+    auto assets = p.path + "/Assets", dest = assets + "/" + name;
+    check(!QFileInfo(assets).isSymLink() && QDir().mkpath(assets) && QDir(assets).canonicalPath() == assets &&
+              !QFileInfo(dest).exists() && !QFileInfo(dest).isSymLink(),
+          "Unsafe or existing asset folder");
+    QFile input(file);
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    check(input.open(QIODevice::ReadOnly) && input.size() == item["bytes"].toDouble() &&
+              hash.addData(&input) && hash.result().toHex() == item["sha256"].toString().toLatin1(),
+          "Invalid asset checksum");
+    QTemporaryDir staging(p.path + "/.import-XXXXXX");
+    check(staging.isValid(), "Cannot create staging folder");
+    unpack(file, staging.path(), qMin<qint64>(1073741824LL, QStorageInfo(assets).bytesAvailable()), cancel);
+    auto source = staging.filePath("Assets/" + name);
+    check(QFileInfo(source).isDir(), "Asset folder missing");
+    if (QFileInfo(staging.filePath("LICENSE")).isFile())
+        check(QFile::copy(staging.filePath("LICENSE"), source + "/LICENSE"), "Cannot copy license");
+    check((!cancel || !*cancel) && QDir().rename(source, dest), "Could not install assets or cancelled");
+}
