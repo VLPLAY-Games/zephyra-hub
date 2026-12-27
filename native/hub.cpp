@@ -158,6 +158,11 @@ struct Library {
             {"Use folder", "Выбрать папку", "フォルダーを選択"},
             {"Add a project in Library.", "Добавьте проект в библиотеку.",
              "ライブラリにプロジェクトを追加してください。"},
+            {"Working...", "Выполняется...", "処理中..."},
+            {"Done", "Готово", "完了"},
+            {"Review installation", "Проверьте состав установки", "インストール内容を確認"},
+            {"Packages", "Пакеты", "パッケージ"},
+            {"Required / free", "Требуется / свободно", "必要容量と空き容量"},
             {"Cancel", "Отмена", "キャンセル"},
             {"Library", "Библиотека", "ライブラリ"},
             {"Assets", "Ассеты", "アセット"},
@@ -259,43 +264,105 @@ struct Library {
             done = true;
         });
     }
+    struct Plan {
+        std::vector<Json> packages;
+        Str engine;
+        Path catalog;
+        uint64_t download = 0, space = 0;
+    };
+    Plan plan;
+    std::atomic<size_t> next{0};
+    bool reviewing = false;
     void install(Json item, Str v) {
-        auto ids = selected;
-        auto list = packages;
-        auto src = catalog;
-        start([=] {
-            std::set<Str> pending, complete;
-            std::function<void(Json)> visit;
-            auto find = [&](Str id) {
-                for (auto &p : list)
-                    if (p["id"] == id && p["host"] == hostId)
-                        return p;
-                throw std::runtime_error("Missing dependency " + id);
-            };
-            visit = [&](Json p) {
-                Str id = p.at("id");
-                if (complete.count(id))
-                    return;
-                require(pending.insert(id).second, "Dependency cycle");
-                for (auto &d : p.at("dependencies"))
-                    visit(find(d));
+        Plan candidate;
+        candidate.engine = v;
+        candidate.catalog = catalog;
+        std::set<Str> pending, complete;
+        auto find = [&](const Str &id) {
+            for (auto &p : packages)
+                if (p.at("id") == id && p.at("host") == hostId)
+                    return p;
+            throw std::runtime_error("Missing dependency " + id);
+        };
+        std::function<void(Json)> visit = [&](Json p) {
+            Str id = p.at("id");
+            if (complete.count(id))
+                return;
+            require(pending.insert(id).second, "Dependency cycle at " + id);
+            location(root, p, v);
+            require(p.at("dependencies").is_array(), "Invalid dependencies");
+            for (auto &dep : p.at("dependencies"))
+                visit(find(dep));
+            auto length = p.at("bytes").get<uint64_t>(), raw = p.at("unpacked").get<uint64_t>();
+            require(length > 0 && length <= 256ull * 1024 * 1024 && raw > 0 && raw <= 8589934592ULL,
+                    "Invalid package size");
+            candidate.download += length;
+            candidate.space += raw;
+            candidate.packages.push_back(p);
+            complete.insert(id);
+        };
+        if (!item.empty())
+            visit(item);
+        if (item.empty() || item.at("kind") == "engine")
+            for (auto &id : selected)
+                visit(find(id));
+        plan = std::move(candidate);
+        next = 0;
+        reviewing = true;
+    }
+    void runPlan() {
+        reviewing = false;
+        start([this] {
+            while (next < plan.packages.size()) {
+                const auto &p = plan.packages[next];
+                job.received = 0;
                 expected = p.at("bytes").get<unsigned>();
-                installPackage(root, src, p, v, job);
-                if (p["kind"] == "hub")
-                    activate = location(root, p, v) / (Str("zephyra-hub") + suffix);
-                complete.insert(id);
-            };
-            if (item.empty() || item.at("kind") == "engine")
-                for (auto &id : ids)
-                    location(root, find(id), v);
-            if (!item.empty())
-                visit(item);
-            if (item.empty() || item.at("kind") == "engine")
-                for (auto &id : ids)
-                    visit(find(id));
+                installPackage(root, plan.catalog, p, plan.engine, job);
+                if (p.at("kind") == "hub")
+                    activate = location(root, p, plan.engine) / (Str("zephyra-hub") + suffix);
+                ++next;
+            }
         });
     }
+    void review() {
+        auto first = next.load();
+        ui::TextUnformatted(tr("Review installation"));
+        uint64_t space = 0, bytes = 0;
+        for (size_t i = first; i < plan.packages.size(); i++) {
+            auto &p = plan.packages[i];
+            auto length = p.at("bytes").get<uint64_t>();
+            bytes += length;
+            space += p.at("unpacked").get<uint64_t>();
+            ui::BulletText("%s   %s   %.2f MiB", p.at("id").get<Str>().c_str(),
+                           p.at("version").get<Str>().c_str(), length / 1048576.);
+        }
+        auto available = fs::space(root).available;
+        ui::Text("%s   %.2f MiB", tr("Packages"), bytes / 1048576.);
+        ui::Text("%s   %.2f MiB / %.2f MiB", tr("Required / free"), (bytes + space) / 1048576.,
+                 available / 1048576.);
+        ui::BeginDisabled(available < bytes + space);
+        bool go = button(first ? "Retry remaining" : "Install / Update", true);
+        ui::EndDisabled();
+        ui::SameLine();
+        if (button("Cancel")) {
+            reviewing = false;
+            plan = {};
+            next = 0;
+        } else if (go)
+            runPlan();
+    }
     void open(Str arg) {
+        if (!arg.empty()) {
+            auto projectInfo = readProject(fs::u8path(arg));
+            if (!projectInfo.engine.empty()) {
+                auto match = root / "engines" / lineOf(projectInfo.engine);
+                require(std::find(engines.begin(), engines.end(), match) != engines.end(),
+                        "Install engine line " + lineOf(projectInfo.engine));
+                require(version(installed(match)) >= version(projectInfo.engine),
+                        "Update the matching engine first");
+                engine = match;
+            }
+        }
         require(!engine.empty(), "Select an installed version");
         launch(engine / (Str("zephyra_editor") + suffix), arg);
     }
@@ -316,7 +383,11 @@ struct Library {
         ui::TextColored({1, .77f, .22f, 1}, "ZEPHYRA   /   HUB    " HUB_VERSION);
         if (worker.joinable()) {
             if (!done) {
-                ui::Text("Working...  %u bytes", job.received.load());
+                size_t index = next.load();
+                if (index < plan.packages.size())
+                    ui::Text("[%zu/%zu] %s", index + 1, plan.packages.size(),
+                             plan.packages[index].at("id").get<Str>().c_str());
+                ui::Text("%s   %.2f MiB", tr("Working..."), job.received.load() / 1048576.);
                 auto total = expected.load();
                 ui::ProgressBar(total && job.received ? float(job.received) / total : -float(ui::GetTime()));
                 if (button("Cancel"))
@@ -324,7 +395,13 @@ struct Library {
                 return;
             }
             worker.join();
-            message = failure.empty() ? "Done" : failure;
+            message = failure.empty() ? tr("Done") : failure;
+            if (!failure.empty() && next < plan.packages.size())
+                reviewing = true;
+            else {
+                plan = {};
+                next = 0;
+            }
             if (!activate.empty()) {
                 auto next = activate;
                 activate.clear();
@@ -332,6 +409,11 @@ struct Library {
                 quit = true;
             }
             refresh();
+        }
+        if (reviewing) {
+            ui::TextWrapped("%s", message.c_str());
+            review();
+            return;
         }
         ui::SameLine();
         ui::SetNextItemWidth(120);
@@ -389,6 +471,7 @@ struct Library {
             if (button("Open project") && !projects.empty())
                 open(projects.at(project).folder.u8string());
             ui::InputTextWithHint("##filter", "Search", filter, sizeof filter);
+            Str toOpen;
             if (ui::BeginTable("gallery", std::max(1, int(ui::GetContentRegionAvail().x / 225)))) {
                 for (int i = 0; i < int(projects.size()); ++i) {
                     auto &p = projects[i];
@@ -402,12 +485,14 @@ struct Library {
                                        ImGuiSelectableFlags_AllowDoubleClick, {0, 85})) {
                         project = i;
                         if (ui::IsMouseDoubleClicked(0))
-                            open(p.folder.u8string());
+                            toOpen = p.folder.u8string();
                     }
                     ui::PopID();
                 }
                 ui::EndTable();
             }
+            if (!toOpen.empty())
+                open(toOpen);
         } else if (tab == 1 || tab == 3) {
             if (button("Refresh online")) {
                 start([this] {
