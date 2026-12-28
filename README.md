@@ -30,6 +30,10 @@ available for comparison. Native Windows packages require no Qt, libarchive
 or MinGW runtime DLLs. Linux uses system X11, OpenGL, libcurl and libcrypto 3.
 Both require a working desktop OpenGL 3.3 driver.
 
+The native Windows executable embeds the UTF-8 application manifest. Startup
+from a Russian/Japanese installation path with a separate Unicode settings
+directory passed under Wine. Native Windows hardware validation remains open.
+
 Build the matching Zephyra Engine targets `zephyra` and `imgui` first, then run
 
 ```sh
