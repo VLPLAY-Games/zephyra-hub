@@ -32,7 +32,9 @@ foreach(notice harfbuzz/COPYING sheenbidi/LICENSE unibreak/LICENCE imgui/LICENSE
   get_filename_component(component "${notice}" DIRECTORY)
   install(FILES "${ENGINE}/third_party/${notice}" DESTINATION licenses/${component})
 endforeach()
-install(DIRECTORY "${ENGINE}/third_party/stb" DESTINATION licenses)
+include("${ENGINE}/cmake/CodecNotices.cmake")
+write_codec_notices("${CMAKE_CURRENT_BINARY_DIR}/notices")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/notices/Codecs.txt" DESTINATION licenses)
 
 enable_testing()
 set(HUB_TEST_CATALOG "" CACHE FILEPATH "Trusted local package catalog for integration tests")
