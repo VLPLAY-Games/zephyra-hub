@@ -61,3 +61,17 @@ The root build defaults to the native frontend. Pass
 include the trusted local installation test alongside the window smoke
 test. Run `ctest --test-dir native-build --output-on-failure` with a
 working OpenGL display. The legacy Qt workflow uses `-DHUB_LEGACY_QT=ON`.
+
+### Offline recovery
+
+Hub serializes library updates with an OS lock. The lock releases when
+the process exits. On startup Hub recovers interrupted directory swaps,
+restores the last verified module and preserves an unverified replacement
+under the .unverified suffix. Automatic staging cleanup applies only to
+directories marked by the installer. An older unmarked lock needs manual
+inspection with every Hub instance closed.
+
+Use **Roll back** on an engine or an installed toolchain with a compatible
+backup. Module rollback remains in Updates. An updated Hub becomes active
+after it presents its first frame. Run `zephyra-hub --test-recovery` for
+isolated filesystem tests without starting the UI.

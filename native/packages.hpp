@@ -25,10 +25,18 @@ static Json readJson(const Path &p) {
     return obj.is_object() ? obj : Json::object();
 }
 static void writeJson(const Path &p, const Json &obj) {
-    std::ofstream out(p);
+    auto temp = p;
+    temp += ".tmp-" + std::to_string(std::random_device{}());
+    require(!fs::exists(temp) && !fs::is_symlink(temp), "Invalid temporary filename");
+    std::ofstream out(temp);
     out << obj.dump(2);
     out.close();
-    require(bool(out), "Cannot save " + p.u8string());
+    std::error_code ec;
+    if (out) fs::rename(temp, p, ec);
+    if (!out || ec) {
+        fs::remove(temp, ec);
+        throw std::runtime_error("Cannot save " + p.u8string());
+    }
 }
 static std::array<int, 3> version(const Str &v) {
     static const std::regex pattern(R"(^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$)");
@@ -192,7 +200,9 @@ static void updateModule(const Path &dest, const Path &candidate) {
         throw;
     }
 }
+#include "recovery.hpp"
 static void installPackage(const Path &root, const Path &catalog, Json item, Str engine, StarterJob &job) {
+    LibraryLock guard(root);
     auto dest = location(root, item, engine);
     auto kind = item.at("kind").get<Str>();
     if (kind == "hub")
@@ -253,6 +263,7 @@ static void installPackage(const Path &root, const Path &catalog, Json item, Str
     Path lock = parent / (dest.filename().string() + ".lock");
     require(fs::create_directory(lock), "Install in progress");
     Cleanup unlock{lock};
+    writeJson(lock / ".hub-stage", Json::object());
     auto stage = lock / "stage";
     fs::create_directory(stage);
     extract(bytes, stage, limit, job);

@@ -14,10 +14,11 @@ static Path env(const char *key, Path fallback = {}) {
     const char *v = getenv(key);
     return v && *v ? fs::u8path(v) : fallback;
 }
-static void launch(const Path &path, const Str &arg) {
+static void launch(const Path &path, const Str &arg, const Str &target = {}) {
     require(fs::is_regular_file(path), "Missing " + path.u8string());
 #ifdef _WIN32
     auto cmd = L"\"" + path.wstring() + L"\" \"" + fs::u8path(arg).wstring() + L"\"";
+    if (!target.empty()) cmd += L" \"" + fs::u8path(target).wstring() + L"\"";
     STARTUPINFOW si{};
     si.cb = sizeof si;
     PROCESS_INFORMATION pi{};
@@ -32,7 +33,7 @@ static void launch(const Path &path, const Str &arg) {
     if (!pid) {
         if (chdir(path.parent_path().c_str()))
             _exit(1);
-        execl(path.c_str(), path.c_str(), arg.empty() ? nullptr : arg.c_str(), nullptr);
+        execl(path.c_str(), path.c_str(), arg.empty() ? nullptr : arg.c_str(), target.empty() ? nullptr : target.c_str(), nullptr);
         _exit(1);
     }
 #endif
@@ -240,6 +241,7 @@ struct Library {
     void init(Path exe) {
         icon = exe.parent_path() / "icon.png";
         fs::create_directories(root / "engines");
+        try { recoverLibrary(root); } catch (const std::exception &e) { message = e.what(); }
         prefs = readJson(config);
         lang = std::clamp(prefs.value("language", 0), 0, 2);
         catalog = fs::u8path(prefs.value("catalog", (exe.parent_path() / "index.json").u8string()));
@@ -574,12 +576,27 @@ struct Library {
                         return;
                     }
                     if (rollback) {
-                        start([=] { updateModule(dest, prev); });
+                        start([=] { LibraryLock guard(root); updateModule(dest, prev); });
                         return;
                     }
                 }
             }
             if (tab == 1 && !engine.empty()) {
+                for (auto target : {"linux", "windows", "switch"}) {
+                    auto plugin = engine / "sdk" / target;
+                    auto prev = sibling(plugin, ".previous");
+                    if (installed(plugin).empty() || installed(prev).empty() ||
+                        readJson(prev / ".hub.json").value("engine", "") != v) continue;
+                    ui::PushID(target);
+                    ui::Text("%s   %s", target, installed(plugin).c_str());
+                    ui::SameLine();
+                    bool restore = button("Roll back");
+                    ui::PopID();
+                    if (restore) {
+                        start([this, plugin] { LibraryLock guard(root); rollbackPackage(plugin); });
+                        return;
+                    }
+                }
                 if (button("Roll back"))
                     ui::OpenPopup("Rollback?");
                 ui::SameLine();
@@ -595,24 +612,11 @@ struct Library {
                         ui::EndPopup();
                         if (yes) {
                             require(!fs::is_symlink(engine) && !installed(engine).empty(), "Not managed");
+                            LibraryLock guard(root);
                             if (!strcmp(title, "Remove?"))
                                 fs::remove_all(engine);
                             else {
-                                Path prev = engine;
-                                prev += ".previous";
-                                Path temp = engine;
-                                temp += ".rollback";
-                                require(!fs::is_symlink(prev) && !installed(prev).empty() &&
-                                            !fs::exists(temp),
-                                        "No backup");
-                                fs::rename(engine, temp);
-                                try {
-                                    fs::rename(prev, engine);
-                                } catch (...) {
-                                    fs::rename(temp, engine);
-                                    throw;
-                                }
-                                fs::rename(temp, prev);
+                                rollbackPackage(engine);
                             }
                             refresh();
                             return;
@@ -678,21 +682,22 @@ struct Library {
         }
     }
 };
+#include "recovery_test.hpp"
 int main(int argc, char **argv) try {
     Path exe = fs::canonical(fs::u8path(argv[0]));
     Str arg = argc > 1 ? argv[1] : "";
+    if (arg == "--test-recovery") { testRecovery(); return 0; }
     Library h;
     h.init(exe);
-    if (arg == "--activate" && exe.parent_path() == h.root / "hub" / HUB_VERSION &&
-        installed(exe.parent_path()) == HUB_VERSION) {
-        h.prefs["active"] = HUB_VERSION;
-        h.save();
-    }
+    bool activating = arg == "--activate" && exe.parent_path() == h.root / "hub" / HUB_VERSION &&
+                      installed(exe.parent_path()) == HUB_VERSION;
     auto current = h.prefs.value("active", HUB_VERSION);
-    if (version(current) > version(HUB_VERSION)) {
+    if (!activating && arg != "--smoke" && arg != "--check-packages" && version(current) > version(HUB_VERSION)) {
         auto next = h.root / "hub" / current / (Str("zephyra-hub") + suffix);
         if (fs::is_regular_file(next)) {
-            launch(next, arg);
+            Str target = arg == "--plugins" && argc > 2 ? argv[2] : "";
+            require(target.empty() || target == "linux" || target == "windows" || target == "switch", "Invalid target");
+            launch(next, arg, target);
             return 0;
         }
     }
@@ -767,6 +772,11 @@ int main(int argc, char **argv) try {
         glClear(GL_COLOR_BUFFER_BIT);
         ImGui_ImplOpenGL3_RenderDrawData(ui::GetDrawData());
         z_window_swap(win);
+        if (activating) {
+            h.prefs["active"] = HUB_VERSION;
+            h.save();
+            activating = false;
+        }
         if (arg == "--smoke" && ++frames >= 4)
             h.quit = true;
 #ifndef _WIN32
