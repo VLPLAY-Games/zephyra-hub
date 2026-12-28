@@ -4,7 +4,7 @@ Standalone desktop manager for Zephyra Engine. Apache-2.0. See [Native Hub 0.2 p
 
 ## Legacy Qt build
 
-Build with `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release`, `cmake --build build -j4` and `ctest --test-dir build`. Install with `cmake --install build --prefix dist`. Supply the platform Qt runtime, plugins, TLS backend and libarchive. For a local test use **Open local catalog** and choose the generated index.json alongside its ZIP files. Only load catalogs from trusted sources. Catalogs authorize executable installation and the hash protects against archive corruption, not a compromised catalog.
+Build with `cmake -S . -B build -DHUB_LEGACY_QT=ON -DCMAKE_BUILD_TYPE=Release`, `cmake --build build -j4` and `ctest --test-dir build`. Install with `cmake --install build --prefix dist`. Supply the platform Qt runtime, plugins, TLS backend and libarchive. For a local test use **Open local catalog** and choose the generated index.json alongside its ZIP files. Only load catalogs from trusted sources. Catalogs authorize executable installation and the hash protects against archive corruption, not a compromised catalog.
 
 A schema 1 catalog lists packages with unique id, host (linux-x64 or windows-x64), kind (engine, toolchain or hub), version, url, bytes, unpacked, sha256 and dependencies (IDs). Toolchains also specify target and engine. Archives contain the installation tree at their root. Online catalogs use the official Pages origin and official GitHub release URLs. No public binary feed is required for local testing.
 
@@ -33,7 +33,7 @@ Both require a working desktop OpenGL 3.3 driver.
 Build the matching Zephyra Engine targets `zephyra` and `imgui` first, then run
 
 ```sh
-cmake -S native -B native-build -DENGINE=/absolute/Zephyra-Engine -DSDK=/absolute/Zephyra-Engine/build -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B native-build -DENGINE=/absolute/Zephyra-Engine -DSDK=/absolute/Zephyra-Engine/build -DCMAKE_BUILD_TYPE=Release
 cmake --build native-build -j3
 cmake --install native-build --prefix dist
 ```
@@ -55,3 +55,9 @@ depend on the availability of an official feed.
 Native Hub checks the numeric module catalog field `abi` against the installed
 engine's `modules.abi` before downloading a replacement. Legacy entries default
 to ABI 1. Install the full Windows engine package to move to ABI 2.
+
+The root build defaults to the native frontend. Pass
+`-DHUB_TEST_CATALOG=/absolute/path/to/index.json` at configure time to
+include the trusted local installation test alongside the window smoke
+test. Run `ctest --test-dir native-build --output-on-failure` with a
+working OpenGL display. The legacy Qt workflow uses `-DHUB_LEGACY_QT=ON`.

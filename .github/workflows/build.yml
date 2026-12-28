@@ -18,7 +18,7 @@ jobs:
           msystem: UCRT64
           install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-qt6-base mingw-w64-ucrt-x86_64-libarchive
       - if: runner.os == 'Linux'
-        run: cmake -S . -B build && cmake --build build -j2 && ctest --test-dir build --output-on-failure
+        run: cmake -S . -B build -DHUB_LEGACY_QT=ON && cmake --build build -j2 && ctest --test-dir build --output-on-failure
       - if: runner.os == 'Windows'
         shell: msys2 {0}
-        run: cmake -S . -B build -G Ninja && cmake --build build -j2 && ctest --test-dir build --output-on-failure
+        run: cmake -S . -B build -DHUB_LEGACY_QT=ON -G Ninja && cmake --build build -j2 && ctest --test-dir build --output-on-failure
