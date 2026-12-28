@@ -197,10 +197,15 @@ static void installPackage(const Path &root, const Path &catalog, Json item, Str
     auto kind = item.at("kind").get<Str>();
     if (kind == "hub")
         require(version(item.at("version")) > version(HUB_VERSION), "Already up to date");
-    if (kind == "module")
+    if (kind == "module") {
         require(installed(dest.parent_path()) == engine &&
                     fs::is_regular_file(dest.parent_path() / "modules.abi"),
                 "Requires a matching modular engine");
+        std::ifstream marker(dest.parent_path() / "modules.abi");
+        Str abi, extra;
+        require((marker >> abi) && !(marker >> extra) && abi == std::to_string(item.value("abi", 1)),
+                "Incompatible module ABI. Install the full engine package first.");
+    }
     if (kind == "toolchain")
         require(installed(dest.parent_path().parent_path()) == engine, "Install matching engine first");
     auto url = item.at("url").get<Str>();

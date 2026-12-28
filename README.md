@@ -51,3 +51,7 @@ Use `--smoke` for a short window test. With a trusted local catalog,
 in a temporary directory and runs the module checks. The native interface
 and its translations are still under development. Online engine packages
 depend on the availability of an official feed.
+
+Native Hub checks the numeric module catalog field `abi` against the installed
+engine's `modules.abi` before downloading a replacement. Legacy entries default
+to ABI 1. Install the full Windows engine package to move to ABI 2.
