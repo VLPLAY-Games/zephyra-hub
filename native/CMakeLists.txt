@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(ZephyraNativeHub VERSION 0.2.1 LANGUAGES C CXX)
+project(ZephyraNativeHub VERSION 0.2.2 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(ENGINE "" CACHE PATH "Zephyra engine source tree")
 set(SDK "" CACHE PATH "Matching Zephyra build directory")

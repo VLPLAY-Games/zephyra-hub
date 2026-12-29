@@ -98,12 +98,12 @@ Public downloads: [engine test builds](https://github.com/VLPLAY-Games/Zephyra-E
 and [Hub test builds](https://github.com/VLPLAY-Games/zephyra-hub/releases).
 Physical Windows validation remains separate from Wine tests.
 
-## Online catalog (0.2.1)
+## Online catalog (0.2.2)
 
 Refresh Online discovers published engine releases containing `index.json`,
 including clearly labelled TEST ONLY prereleases. It resolves relative catalog
 ZIP names against that release's uploaded assets and rejects missing assets,
-size mismatches and untrusted origins. GitHub Pages is the fallback when the
+size mismatches and untrusted origins. The raw repository snapshot and GitHub Pages are fallbacks when the
 public GitHub API is unavailable or rate-limited. A failed refresh preserves the
 previous catalog and reports the failing endpoint. The release catalog includes
 prebuilt export plugins for both desktop hosts and Switch; AOT compiler kits

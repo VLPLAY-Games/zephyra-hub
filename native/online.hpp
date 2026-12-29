@@ -58,17 +58,20 @@ static Json onlineCatalog(StarterJob &job) {
         error = "No published engine release contains index.json";
     } catch (const std::exception &e) { error = e.what(); }
     require(!job.cancel, "Cancelled");
-    try {
-        auto catalog = request("vlplay-games.github.io", "/zephyra-hub/index.json");
-        require(catalog.value("schema", 0) == 1 && catalog.at("packages").is_array(), "Invalid Pages catalog");
-        for (const auto &p : catalog.at("packages"))
-            require(p.at("url").get<Str>().rfind("https://github.com/VLPLAY-Games/", 0) == 0,
-                    "Online catalog contains a local path");
-        return catalog;
-    } catch (const std::exception &e) {
-        throw std::runtime_error(error + "; Pages fallback: " + e.what() +
-                                 ". Existing catalog retained; retry or open a local catalog.");
+    for (const auto &endpoint : {std::pair<Str,Str>{"raw.githubusercontent.com", "/VLPLAY-Games/zephyra-hub/main/docs/index.json"},
+                                 std::pair<Str,Str>{"vlplay-games.github.io", "/zephyra-hub/index.json"}}) {
+        require(!job.cancel, "Cancelled");
+        try {
+            auto catalog = request(endpoint.first, endpoint.second);
+            require(catalog.value("schema", 0) == 1 && catalog.at("packages").is_array(), "Invalid mirror catalog");
+            for (const auto &p : catalog.at("packages"))
+                require(p.at("url").get<Str>().rfind("https://github.com/VLPLAY-Games/", 0) == 0,
+                        "Online catalog contains a local path");
+            return catalog;
+        } catch (const std::exception &e) { error += "; " + Str(e.what()); }
     }
+    throw std::runtime_error(error + ". Existing catalog retained; retry or open a local catalog.");
+
 }
 static void testReleaseCatalog() {
     Json release{{"draft", false}, {"prerelease", true}, {"tag_name", "test-fixture"},
