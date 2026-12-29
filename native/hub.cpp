@@ -6,7 +6,7 @@
 #endif
 #include "backends/imgui_impl_opengl3.h"
 #include "editor.h"
-#include "packages.hpp"
+#include "online.hpp"
 #include "zephyra/gl.h"
 #include <iomanip>
 namespace ui = ImGui;
@@ -498,12 +498,7 @@ struct Library {
         } else if (tab == 1 || tab == 3) {
             if (button("Refresh online")) {
                 start([this] {
-                    std::ostringstream stream;
-                    Transfer t{job, stream, 2097152, "vlplay-games.github.io", "/zephyra-hub/index.json"};
-                    require(fetch(t), "Online feed unavailable. Choose a local catalog.");
-                    auto data = Json::parse(stream.str());
-                    require(data.at("schema") == 1 && data.at("packages").is_array(),
-                            "Invalid online catalog");
+                    auto data = onlineCatalog(job);
                     auto cache = root / "online.json";
                     writeJson(cache, data);
                     catalog = cache;
@@ -545,7 +540,7 @@ struct Library {
                 if (p["host"] == hostId && p["kind"] == (tab == 1 ? "engine" : "hub")) {
                     Str ver = p.at("version");
                     ui::PushID(p.at("id").get<Str>().c_str());
-                    ui::Text("%s  %s", p.at("id").get<Str>().c_str(), ver.c_str());
+                    ui::Text("%s  %s%s", p.at("id").get<Str>().c_str(), ver.c_str(), p.value("test_only", false) ? "   [TEST ONLY]" : "");
                     ui::SameLine();
                     bool go = button(tab == 1 ? "Install / Update" : "Update Hub", true);
                     ui::PopID();
@@ -686,6 +681,8 @@ struct Library {
 int main(int argc, char **argv) try {
     Path exe = fs::canonical(fs::u8path(argv[0]));
     Str arg = argc > 1 ? argv[1] : "";
+    if (arg == "--test-online-catalog") { testReleaseCatalog(); return 0; }
+    if (arg == "--check-online") { StarterJob job; std::cout << onlineCatalog(job).dump(2) << "\n"; return 0; }
     if (arg == "--test-recovery") { testRecovery(); return 0; }
     if (arg == "--test-module-updates" && argc == 5) {
         testModuleUpdates(fs::absolute(fs::u8path(argv[2])), fs::absolute(fs::u8path(argv[3])), fs::absolute(fs::u8path(argv[4])));
