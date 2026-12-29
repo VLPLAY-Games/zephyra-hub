@@ -108,3 +108,12 @@ public GitHub API is unavailable or rate-limited. A failed refresh preserves the
 previous catalog and reports the failing endpoint. The release catalog includes
 prebuilt export plugins for both desktop hosts and Switch; AOT compiler kits
 remain a separate optional installation.
+
+
+## Desktop UX in 0.3.0
+
+Choose an installation library in Engines & Plugins; its path is displayed before download and earlier locations remain discoverable. Launching the editor minimizes Hub to the taskbar without terminating it. Online engine/asset catalogs refresh at startup; Update Hub is offered only for a newer version. Native file/folder dialogs are preferred, with an internal fallback.
+
+Windows native AOT is an optional `aot-windows-native` package, separate from prebuilt cross exporters. Install it for the selected engine, then enable C11 AOT in Build Game for Windows (native). Matching Release/Debug and Mixed/2D/3D players are supported. The desktop module ABI is Linux 4 / MinGW Windows 5 in this test checkpoint; install complete matching engine packages.
+
+Automated checks cover launch arguments (including no project), Unicode installation paths, persisted discovery across locations, online catalog validation, recovery and package installation. All distributed development builds remain TEST ONLY prereleases.

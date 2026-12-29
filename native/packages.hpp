@@ -68,6 +68,10 @@ static Path location(const Path &root, const Json &item, const Str &engine) {
 #endif
         return root / "engines" / lineOf(engine) / name;
     }
+    if(item.at("kind")=="aot") {
+        require(target=="native" && hostId=="windows-x64" && lineOf(engine)==lineOf(item.at("engine")),"Incompatible native AOT kit");
+        return root/"engines"/lineOf(engine)/"sdk/native/aot";
+    }
     require(item.at("kind") == "toolchain" &&
                 (target == "windows" || target == "linux" || target == "switch") &&
                 lineOf(engine) == lineOf(item.at("engine")),
@@ -216,6 +220,8 @@ static void installPackage(const Path &root, const Path &catalog, Json item, Str
         require((marker >> abi) && !(marker >> extra) && abi == std::to_string(item.value("abi", 1)),
                 "Incompatible module ABI. Install the full engine package first.");
     }
+    if (kind == "aot")
+        require(installed(dest.parent_path().parent_path().parent_path()) == engine, "Install matching engine first");
     if (kind == "toolchain")
         require(installed(dest.parent_path().parent_path()) == engine, "Install matching engine first");
     auto url = item.at("url").get<Str>();
@@ -227,7 +233,7 @@ static void installPackage(const Path &root, const Path &catalog, Json item, Str
             "[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+[.]zip");
         require(std::regex_match(url, official), "Untrusted download URL");
         auto length = item.at("bytes").get<uint64_t>();
-        require(length && length <= 128u * 1024 * 1024, "Invalid download size");
+        require(length && length <= 256u * 1024 * 1024, "Invalid download size");
         auto dir = root / ("download-" + std::to_string(std::random_device{}()));
         require(fs::create_directory(dir), "Cannot create download directory");
         temp.reset(new Cleanup{dir});
@@ -276,7 +282,7 @@ static void installPackage(const Path &root, const Path &catalog, Json item, Str
         require(checkLaunchers(stage), "Invalid modular package");
     auto entry = kind == "engine" ? Str("zephyra_editor") + suffix
                  : kind == "hub"  ? Str("zephyra-hub") + suffix
-                                  : "player.manifest";
+                                  : kind == "aot" ? "kit.manifest" : "player.manifest";
     require(fs::is_regular_file(stage / entry) && !fs::exists(stage / ".hub.json"),
             "Invalid package contents");
     writeJson(stage / ".hub.json", item);

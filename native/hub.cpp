@@ -1,5 +1,8 @@
+#include "content_search.h"
 #ifdef _WIN32
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #else
 #include <sys/wait.h>
 #include <unistd.h>
@@ -7,6 +10,10 @@
 #include "backends/imgui_impl_opengl3.h"
 #include "editor.h"
 #include "online.hpp"
+#include "dialogs.hpp"
+#include "project_association.h"
+#include "window_chrome.h"
+#include "console_log.h"
 #include "zephyra/gl.h"
 #include <iomanip>
 namespace ui = ImGui;
@@ -17,7 +24,8 @@ static Path env(const char *key, Path fallback = {}) {
 static void launch(const Path &path, const Str &arg, const Str &target = {}) {
     require(fs::is_regular_file(path), "Missing " + path.u8string());
 #ifdef _WIN32
-    auto cmd = L"\"" + path.wstring() + L"\" \"" + fs::u8path(arg).wstring() + L"\"";
+    auto cmd = L"\"" + path.wstring() + L"\"";
+    if (!arg.empty()) cmd += L" \"" + fs::u8path(arg).wstring() + L"\"";
     if (!target.empty()) cmd += L" \"" + fs::u8path(target).wstring() + L"\"";
     STARTUPINFOW si{};
     si.cb = sizeof si;
@@ -43,6 +51,7 @@ struct ProjectEntry {
     Str name, engine;
 };
 static ProjectEntry readProject(Path dir) {
+    if(fs::is_regular_file(dir) && dir.extension()==".zproject") dir=dir.parent_path();
     ProjectEntry p{dir, dir.filename().u8string(), ""};
     int count = 0;
     for (auto &e : fs::directory_iterator(dir))
@@ -76,8 +85,15 @@ struct Library {
          recent = env("XDG_CONFIG_HOME", env("HOME") / ".config") / "zephyra/recent.txt";
 #endif
     std::map<Path, ZTexture> thumbnails;
+    ZWindow *window = nullptr;
+    bool startup_refresh = true;
     Path icon;
     Path browse;
+    bool choose_install_root = false;
+    void installRoot(Path next) {
+        next=fs::absolute(next); fs::create_directories(next/"engines");
+        prefs["installation_roots"].push_back(root.u8string()); root=next; save(); refresh();
+    }
     void preview(Path file, float w, float h) {
         if (!fs::is_regular_file(file))
             file = icon;
@@ -92,7 +108,14 @@ struct Library {
             ui::Image((ImTextureID)(uintptr_t)tex.id, {w, h});
     }
     void picker() {
-        if (button("Browse...")) {
+        bool file_pick = button("Browse file..."); ui::SameLine();
+        bool folder_pick = button("Browse folder...");
+        if (file_pick || folder_pick) {
+            auto chosen = systemPicker(folder_pick);
+            if (chosen.available) {
+                if (!chosen.path.empty()) snprintf(path,sizeof path,"%s",chosen.path.u8string().c_str());
+                return;
+            }
             browse = catalog.parent_path();
             if (!fs::is_directory(browse))
                 browse = fs::current_path();
@@ -125,13 +148,13 @@ struct Library {
             ui::EndChild();
             if (button("Use folder") || accept) {
                 auto text = browse.u8string();
+                if (choose_install_root) { installRoot(browse); choose_install_root=false; }
                 if (text.size() < sizeof path)
                     strcpy(path, text.c_str());
                 ui::CloseCurrentPopup();
             }
             ui::SameLine();
-            if (button("Cancel"))
-                ui::CloseCurrentPopup();
+            if (button("Cancel")) { choose_install_root=false; ui::CloseCurrentPopup(); }
             ui::EndPopup();
         }
     }
@@ -207,16 +230,23 @@ struct Library {
     void save() {
         prefs["catalog"] = catalog.u8string();
         prefs["language"] = lang;
+        prefs["installation_root"] = root.u8string();
         writeJson(config, prefs);
     }
     void refresh() {
         engines.clear();
         projects.clear();
         std::set<Path> seen;
-        for (auto &e : fs::directory_iterator(root / "engines")) {
+        std::set<Path> roots{root};
+        if (prefs["installation_roots"].is_array()) for (auto &v : prefs["installation_roots"]) if(v.is_string()) roots.insert(fs::u8path(v.get<Str>()));
+        for (auto &base : roots) {
+        std::error_code scan_error;
+        for (fs::directory_iterator it(base / "engines",scan_error), end; !scan_error && it != end; it.increment(scan_error)) {
+            auto &e = *it;
             auto v = installed(e.path());
             if (!v.empty() && lineOf(v) == e.path().filename() && !e.is_symlink())
                 engines.push_back(e.path());
+        }
         }
         if (std::find(engines.begin(), engines.end(), engine) == engines.end())
             engine = engines.empty() ? Path{} : engines.front();
@@ -240,14 +270,17 @@ struct Library {
     }
     void init(Path exe) {
         icon = exe.parent_path() / "icon.png";
+        prefs = readJson(config);
+        root = fs::u8path(prefs.value("installation_root",root.u8string()));
         fs::create_directories(root / "engines");
         try { recoverLibrary(root); } catch (const std::exception &e) { message = e.what(); }
-        prefs = readJson(config);
         lang = std::clamp(prefs.value("language", 0), 0, 2);
         catalog = fs::u8path(prefs.value("catalog", (exe.parent_path() / "index.json").u8string()));
         auto data = readJson(catalog);
         if (data["packages"].is_array())
             packages = data["packages"];
+        auto cache=readJson(root/"assets-cache.json");
+        if(cache["packages"].is_array()) assets=cache["packages"];
         refresh();
     }
     template <class F> void start(F f) {
@@ -269,16 +302,20 @@ struct Library {
     struct Plan {
         std::vector<Json> packages;
         Str engine;
-        Path catalog;
+        Path catalog, root;
         uint64_t download = 0, space = 0;
     };
     Plan plan;
     std::atomic<size_t> next{0};
     bool reviewing = false;
+#ifdef _WIN32
+    bool associate_projects = true;
+#endif
     void install(Json item, Str v) {
         Plan candidate;
         candidate.engine = v;
         candidate.catalog = catalog;
+        candidate.root = (!engine.empty() && (item.empty() || item.value("kind", "") == "module")) ? engine.parent_path().parent_path() : root;
         std::set<Str> pending, complete;
         auto find = [&](const Str &id) {
             for (auto &p : packages)
@@ -291,7 +328,7 @@ struct Library {
             if (complete.count(id))
                 return;
             require(pending.insert(id).second, "Dependency cycle at " + id);
-            location(root, p, v);
+            location(candidate.root, p, v);
             require(p.at("dependencies").is_array(), "Invalid dependencies");
             for (auto &dep : p.at("dependencies"))
                 visit(find(dep));
@@ -319,9 +356,13 @@ struct Library {
                 const auto &p = plan.packages[next];
                 job.received = 0;
                 expected = p.at("bytes").get<unsigned>();
-                installPackage(root, plan.catalog, p, plan.engine, job);
+                installPackage(plan.root, plan.catalog, p, plan.engine, job);
+#ifdef _WIN32
+                if (p.at("kind")=="engine" && associate_projects)
+                    require(register_project_association(location(plan.root,p,plan.engine)/"zephyra_editor.exe"),"Engine installed, but .zproject association could not be registered.");
+#endif
                 if (p.at("kind") == "hub")
-                    activate = location(root, p, plan.engine) / (Str("zephyra-hub") + suffix);
+                    activate = location(plan.root, p, plan.engine) / (Str("zephyra-hub") + suffix);
                 ++next;
             }
         });
@@ -338,11 +379,15 @@ struct Library {
             ui::BulletText("%s   %s   %.2f MiB", p.at("id").get<Str>().c_str(),
                            p.at("version").get<Str>().c_str(), length / 1048576.);
         }
-        auto available = fs::space(root).available;
+        auto available = fs::space(plan.root).available;
+        ui::TextWrapped("Install location: %s",plan.root.u8string().c_str());
         ui::Text("%s   %.2f MiB", tr("Packages"), bytes / 1048576.);
         ui::Text("%s   %.2f MiB / %.2f MiB", tr("Required / free"), (bytes + space) / 1048576.,
                  available / 1048576.);
         ui::BeginDisabled(available < bytes + space);
+#ifdef _WIN32
+        ui::Checkbox("Open .zproject files with Zephyra",&associate_projects);
+#endif
         bool go = button(first ? "Retry remaining" : "Install / Update", true);
         ui::EndDisabled();
         ui::SameLine();
@@ -358,6 +403,7 @@ struct Library {
             auto projectInfo = readProject(fs::u8path(arg));
             if (!projectInfo.engine.empty()) {
                 auto match = root / "engines" / lineOf(projectInfo.engine);
+                for (auto &candidate : engines) if(lineOf(installed(candidate))==lineOf(projectInfo.engine)) { match=candidate; break; }
                 require(std::find(engines.begin(), engines.end(), match) != engines.end(),
                         "Install engine line " + lineOf(projectInfo.engine));
                 require(version(installed(match)) >= version(projectInfo.engine),
@@ -367,10 +413,13 @@ struct Library {
         }
         require(!engine.empty(), "Select an installed version");
         launch(engine / (Str("zephyra_editor") + suffix), arg);
+        if(window) z_window_set_state(window,Z_WINDOW_MINIMIZED);
     }
     void draw() {
-        ui::SetNextWindowPos({0, 0});
-        ui::SetNextWindowSize(ui::GetIO().DisplaySize);
+        if(window_chrome(window,"ZEPHYRA / HUB")) quit=true;
+        auto *vp=ui::GetMainViewport();
+        ui::SetNextWindowPos(vp->WorkPos);
+        ui::SetNextWindowSize(vp->WorkSize);
         ui::Begin("Hub", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
         try {
             panel();
@@ -379,7 +428,20 @@ struct Library {
         }
         ui::End();
     }
+    void checkOnline() {
+        start([this] {
+            Str issues;
+            try {
+                auto data=onlineCatalog(job); auto cache=root/"online.json";
+                writeJson(cache,data); catalog=cache; packages=data.at("packages"); selected.clear(); save();
+            } catch(const std::exception &e) { issues=e.what(); }
+            try { auto data=Json::parse(job.catalog()); require(data["schema"]==1 && data["packages"].is_array(),"Invalid asset catalog"); assets=data["packages"]; writeJson(root/"assets-cache.json",data); }
+            catch(const std::exception &e) { issues += Str("\nAssets: ")+e.what(); }
+            if(!issues.empty()) throw std::runtime_error(issues);
+        });
+    }
     void panel() {
+        if(startup_refresh) { startup_refresh=false; checkOnline(); }
         preview(icon, 32, 32);
         ui::SameLine();
         ui::TextColored({1, .77f, .22f, 1}, "ZEPHYRA   /   HUB    " HUB_VERSION);
@@ -425,12 +487,12 @@ struct Library {
         ui::SetNextItemWidth(120);
         Str v = engine.empty() ? "" : installed(engine);
         if (ui::BeginCombo("##engine", v.empty() ? "--" : v.c_str())) {
-            for (auto &e : engines)
-                if (ui::Selectable(installed(e).c_str(), e == engine)) {
-                    engine = e;
-                    v = installed(e);
-                    selected.clear();
-                }
+            for (auto &e : engines) {
+                ui::PushID(e.u8string().c_str());
+                if (ui::Selectable(installed(e).c_str(), e == engine)) { engine=e; v=installed(e); selected.clear(); }
+                if(ui::IsItemHovered()) ui::SetTooltip("%s",e.u8string().c_str());
+                ui::PopID();
+            }
             ui::EndCombo();
         }
         ui::SameLine();
@@ -449,6 +511,16 @@ struct Library {
         ui::SameLine();
         ui::SetNextItemWidth(-1);
         ui::InputTextWithHint("##path", "Project folder, index.json or ZIP", path, sizeof path);
+        if (tab == 1) {
+            ui::TextWrapped("Installation library: %s",root.u8string().c_str());
+            if(button("Choose installation location...")) {
+                auto chosen=systemPicker(true);
+                if(chosen.available && !chosen.path.empty()) {
+                    installRoot(chosen.path);
+                } else if(!chosen.available) { browse=root; choose_install_root=true; ui::OpenPopup("Browse"); }
+            }
+            ui::TextWrapped("Selected engine: %s",engine.u8string().c_str());
+        }
         if (tab == 0) {
             ui::TextUnformatted(tr("ENGINE VERSIONS"));
             ui::SameLine();
@@ -458,6 +530,7 @@ struct Library {
                 ui::PushID(e.u8string().c_str());
                 if (ui::Button(("Zephyra Engine   " + installed(e)).c_str(), {250, 65}))
                     engine = e;
+                if(ui::IsItemHovered()) ui::SetTooltip("%s",e.u8string().c_str());
                 ui::PopID();
             }
             ui::Separator();
@@ -477,7 +550,7 @@ struct Library {
             if (ui::BeginTable("gallery", std::max(1, int(ui::GetContentRegionAvail().x / 225)))) {
                 for (int i = 0; i < int(projects.size()); ++i) {
                     auto &p = projects[i];
-                    if (p.name.find(filter) == Str::npos)
+                    if (!content_search_contains(p.name,filter))
                         continue;
                     ui::TableNextColumn();
                     ui::PushID(i);
@@ -496,18 +569,7 @@ struct Library {
             if (!toOpen.empty())
                 open(toOpen);
         } else if (tab == 1 || tab == 3) {
-            if (button("Refresh online")) {
-                start([this] {
-                    auto data = onlineCatalog(job);
-                    auto cache = root / "online.json";
-                    writeJson(cache, data);
-                    catalog = cache;
-                    packages = data.at("packages");
-                    selected.clear();
-                    save();
-                });
-                return;
-            }
+            if (button("Check for updates")) { checkOnline(); return; }
             ui::SameLine();
             if (button("Open local catalog")) {
                 auto candidate = fs::absolute(fs::u8path(path));
@@ -521,10 +583,15 @@ struct Library {
             ui::SameLine();
             ui::TextUnformatted(catalog.u8string().c_str());
             for (auto &p : packages)
-                if (p["host"] == hostId && p["kind"] == "toolchain" && tab == 1) {
+                if (p["host"] == hostId && (p["kind"] == "toolchain" || p["kind"] == "aot") && tab == 1) {
                     Str id = p.at("id");
                     bool on = selected.count(id);
-                    if (ui::Checkbox((id + "   [Beta]   " + p.at("engine").get<Str>()).c_str(), &on)) {
+                    bool present=false;
+                    if(!engine.empty() && lineOf(v)==lineOf(p.at("engine"))) {
+                        auto dest=location(engine.parent_path().parent_path(),p,v);
+                        present=!installed(dest).empty();
+                    }
+                    if (ui::Checkbox((id + (present?"   [Installed]":"   [Optional]") + "   [Beta]   " + p.at("engine").get<Str>()).c_str(), &on)) {
                         if (on)
                             selected.insert(id);
                         else
@@ -542,7 +609,10 @@ struct Library {
                     ui::PushID(p.at("id").get<Str>().c_str());
                     ui::Text("%s  %s%s", p.at("id").get<Str>().c_str(), ver.c_str(), p.value("test_only", false) ? "   [TEST ONLY]" : "");
                     ui::SameLine();
-                    bool go = button(tab == 1 ? "Install / Update" : "Update Hub", true);
+                    bool update = tab == 1 ? (engine.empty() || version(ver)>version(v.empty()?"0.0.0":v) || readJson(engine/".hub.json").value("sha256","") != p.value("sha256", "")) : version(ver)>version(HUB_VERSION);
+                    bool go = false;
+                    if(update) go=button(tab==1?"Install / Update":"Update Hub",true);
+                    else { ui::TextDisabled("Up to date"); ui::SameLine(); if(button("Check for updates")) { checkOnline(); ui::PopID(); return; } }
                     ui::PopID();
                     if (go) {
                         install(p, ver);
@@ -553,7 +623,7 @@ struct Library {
                 for (auto &p : packages) {
                     if (p["kind"] != "module" || p["host"] != hostId || p["engine"] != v)
                         continue;
-                    auto dest = location(root, p, v);
+                    auto dest = location(engine.parent_path().parent_path(), p, v);
                     Path prev = dest;
                     prev += ".previous";
                     ui::PushID(p.at("id").get<Str>().c_str());
@@ -645,7 +715,7 @@ struct Library {
                     (p["kind"] == "assets" || p["kind"] == "plugin")) {
                     if (std::find(p["hosts"].begin(), p["hosts"].end(), Json(hostId)) == p["hosts"].end())
                         continue;
-                    if (*query && p.dump().find(query) == Str::npos)
+                    if (*query && !content_search_contains(p.dump(),query))
                         continue;
                     ui::PushID(p.at("id").get<Str>().c_str());
                     auto id = p.at("id").get<Str>();
@@ -678,9 +748,11 @@ struct Library {
     }
 };
 #include "recovery_test.hpp"
+#include "ux_test.hpp"
 int main(int argc, char **argv) try {
     Path exe = fs::canonical(fs::u8path(argv[0]));
     Str arg = argc > 1 ? argv[1] : "";
+    if (arg == "--test-ux" && argc == 3) { testHubUx(exe,fs::absolute(fs::u8path(argv[2]))); return 0; }
     if (arg == "--test-online-catalog") { testReleaseCatalog(); return 0; }
     if (arg == "--check-online") { StarterJob job; std::cout << onlineCatalog(job).dump(2) << "\n"; return 0; }
     if (arg == "--test-recovery") { testRecovery(); return 0; }
@@ -715,7 +787,7 @@ int main(int argc, char **argv) try {
         auto tmp = fs::temp_directory_path() / ("zephyra-check-" + std::to_string(std::random_device{}()));
         require(fs::create_directory(tmp), "Temp error");
         Cleanup cleanup{tmp};
-        for (auto kind : {"engine", "toolchain", "module", "hub"})
+        for (auto kind : {"engine", "toolchain", "aot", "module", "hub"})
             for (auto &p : list)
                 if (p.at("host") == hostId && p.at("kind") == kind)
                     if (p["kind"] != "hub" || version(p.at("version")) > version(HUB_VERSION))
@@ -730,6 +802,9 @@ int main(int argc, char **argv) try {
     ZWindow *win = z_window_create("Zephyra Hub", 1180, 760);
     if (!win)
         return 2;
+    h.window=win;
+    h.startup_refresh = arg != "--smoke";
+    z_window_set_decorated(win,false);
     z_window_set_vsync(win, true);
     ui::CreateContext();
     ui::GetIO().IniFilename = nullptr;
@@ -759,6 +834,7 @@ int main(int argc, char **argv) try {
                 h.quit = true;
             imgui_platform_event(ev);
         }
+        if(z_window_state(win)==Z_WINDOW_MINIMIZED) { z_sleep_ms(80); last=now; continue; }
         imgui_platform_new_frame(win, float(now - last));
         last = now;
         ImGui_ImplOpenGL3_NewFrame();
