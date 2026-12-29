@@ -48,3 +48,12 @@ if(HUB_TEST_CATALOG)
   add_test(NAME native_packages COMMAND zephyra-hub --check-packages "${HUB_TEST_CATALOG}")
   set_tests_properties(native_packages PROPERTIES ENVIRONMENT "${test_env}" TIMEOUT 180)
 endif()
+
+set(HUB_TEST_ENGINE "" CACHE PATH "Modular engine fixture directory")
+set(HUB_TEST_UPDATE "" CACHE FILEPATH "ABI-compatible player update fixture")
+set(HUB_TEST_BAD_LAYOUT "" CACHE FILEPATH "Incompatible module layout fixture")
+if(HUB_TEST_ENGINE AND HUB_TEST_UPDATE AND HUB_TEST_BAD_LAYOUT)
+  add_test(NAME native_module_updates COMMAND zephyra-hub --test-module-updates
+    "${HUB_TEST_ENGINE}" "${HUB_TEST_UPDATE}" "${HUB_TEST_BAD_LAYOUT}")
+  set_tests_properties(native_module_updates PROPERTIES TIMEOUT 180)
+endif()

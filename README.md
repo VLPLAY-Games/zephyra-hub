@@ -58,7 +58,7 @@ depend on the availability of an official feed.
 
 Native Hub checks the numeric module catalog field `abi` against the installed
 engine's `modules.abi` before downloading a replacement. Legacy entries default
-to ABI 1. Install the full Windows engine package to move to ABI 2.
+to ABI 1. Install the full engine package when changing ABI (the current contract uses Windows ABI 3 and Linux ABI 2).
 
 The root build defaults to the native frontend. Pass
 `-DHUB_TEST_CATALOG=/absolute/path/to/index.json` at configure time to
@@ -79,3 +79,21 @@ Use **Roll back** on an engine or an installed toolchain with a compatible
 backup. Module rollback remains in Updates. An updated Hub becomes active
 after it presents its first frame. Run `zephyra-hub --test-recovery` for
 isolated filesystem tests without starting the UI.
+
+For module update validation, run `--test-module-updates <engine-folder>
+<compatible-player-library> <incompatible-layout-library>` with trusted local
+fixtures. This installs a different ABI-compatible player module, checks both
+launchers, compares unaffected binaries byte-for-byte and verifies rollback of
+an incompatible candidate. Optional CMake `HUB_TEST_ENGINE`, `HUB_TEST_UPDATE`
+and `HUB_TEST_BAD_LAYOUT` paths enable the same check in CTest.
+
+## Test-only 5.4 / 5.6 packages
+
+Development archives are published as **TEST ONLY prereleases**, never stable
+releases. The engine repository's test build includes an offline bundle containing
+Linux/Windows engine and Hub ZIPs plus a local `index.json`. Extract the bundle,
+start the Hub for your OS, choose **Open local catalog** and select that index.
+Install the engine into its own version directory; keep the Hub and engine apart.
+Public downloads: [engine test builds](https://github.com/VLPLAY-Games/Zephyra-Engine/releases)
+and [Hub test builds](https://github.com/VLPLAY-Games/zephyra-hub/releases).
+Physical Windows validation remains separate from Wine tests.

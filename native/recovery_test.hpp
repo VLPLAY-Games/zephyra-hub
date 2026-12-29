@@ -1,4 +1,6 @@
 #pragma once
+#include <map>
+#include <iostream>
 static void testRecovery() {
     auto root = fs::temp_directory_path() / ("zephyra-recovery-" + std::to_string(std::random_device{}()));
     require(fs::create_directory(root), "Test directory unavailable");
@@ -58,4 +60,46 @@ static void testRecovery() {
     fs::create_directory(lock);
     recoverLibrary(root);
     require(fs::exists(lock), "Unmanaged directory removed");
+}
+
+static void testModuleUpdates(const Path &source, const Path &compatible, const Path &incompatible) {
+    const auto root = fs::temp_directory_path() / ("zephyra-module-update-" + std::to_string(std::random_device{}()));
+    require(fs::create_directory(root), "Cannot create module update fixture");
+    Cleanup cleanup{root};
+    auto read = [](const Path &path) {
+        require(fs::is_regular_file(path) && !fs::is_symlink(path), "Invalid fixture file " + path.u8string());
+        std::ifstream input(path, std::ios::binary);
+        return Str(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    };
+    std::map<Str, Str> snapshots;
+    for (const auto &name : {Str("zephyra_editor")+suffix, Str("ZephyraPlayer")+suffix}) {
+        fs::copy_file(source/name, root/name); snapshots[name] = read(root/name);
+    }
+    Str player;
+    for (const auto &part : {"core", "render", "physics", "audio", "ui", "editor", "player"}) {
+#ifdef _WIN32
+        Str name = Str("zephyra_") + part + ".dll";
+#else
+        Str name = Str("libzephyra_") + part + ".so";
+#endif
+        fs::copy_file(source/name, root/name); snapshots[name] = read(root/name);
+        if (Str(part) == "player") player = name;
+    }
+    require(checkLaunchers(root), "Initial module set failed verification");
+    const auto updated = read(compatible);
+    require(updated != snapshots.at(player), "Compatible update must change the binary");
+    auto candidate = root/"compatible.bin";
+    fs::copy_file(compatible, candidate);
+    updateModule(root/player, candidate);
+    require(read(root/player) == updated && read(sibling(root/player, ".previous")) == snapshots.at(player), "Compatible module update did not retain rollback");
+    for (const auto &[name, contents] : snapshots)
+        if (name != player) require(read(root/name) == contents, "Update changed an unaffected module or launcher");
+    candidate = root/"incompatible.bin";
+    fs::copy_file(incompatible, candidate);
+    bool rejected = false;
+    try { updateModule(root/player, candidate); } catch (const std::exception &) { rejected = true; }
+    require(rejected && read(root/player) == updated && checkLaunchers(root), "Invalid module was not rolled back");
+    for (const auto &[name, contents] : snapshots)
+        if (name != player) require(read(root/name) == contents, "Rollback changed an unaffected module or launcher");
+    std::cout << "Compatible module update, unchanged launchers/dependencies and incompatible-update rollback passed\n";
 }

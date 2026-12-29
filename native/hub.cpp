@@ -687,6 +687,10 @@ int main(int argc, char **argv) try {
     Path exe = fs::canonical(fs::u8path(argv[0]));
     Str arg = argc > 1 ? argv[1] : "";
     if (arg == "--test-recovery") { testRecovery(); return 0; }
+    if (arg == "--test-module-updates" && argc == 5) {
+        testModuleUpdates(fs::absolute(fs::u8path(argv[2])), fs::absolute(fs::u8path(argv[3])), fs::absolute(fs::u8path(argv[4])));
+        return 0;
+    }
     Library h;
     h.init(exe);
     bool activating = arg == "--activate" && exe.parent_path() == h.root / "hub" / HUB_VERSION &&
