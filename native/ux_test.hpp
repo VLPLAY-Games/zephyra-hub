@@ -5,11 +5,13 @@ static void testHubUx(const Path &exe, const Path &probe) {
     Library h; h.root=temp/"initial"; h.config=temp/"config.json"; h.recent=temp/"recent.txt";
     fs::create_directories(h.root/"engines/0.1");
     writeJson(h.root/"engines/0.1/.hub.json",{{"version","0.1.0"}});
-    h.prefs=Json::object(); h.refresh();
+    h.prefs=Json::object(); h.lang=2; h.save(); h.refresh();
     require(h.engines.size()==1,"Initial engine discovery");
     h.installRoot(temp/"Custom installation 日本");
     require(h.engines.size()==1 && h.engines[0]==temp/"initial/engines/0.1","Changing location lost existing installation");
     Library next; next.root=temp/"initial"; next.config=h.config; next.recent=h.recent; next.init(exe);
+    require(next.lang==2,"Japanese interface selection did not persist");
+    next.lang=1;next.save();Library russian;russian.root=temp/"initial";russian.config=h.config;russian.recent=h.recent;russian.init(exe);require(russian.lang==1,"Russian interface selection did not persist");
     require(next.root==h.root && next.engines==h.engines,"Installation path did not persist");
     Json aot={{"kind","aot"},{"host",hostId},{"version","0.1.0"},{"engine","0.1.0"},{"target","native"}};
 #ifdef _WIN32

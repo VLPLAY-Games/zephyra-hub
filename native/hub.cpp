@@ -15,6 +15,8 @@
 #include "window_chrome.h"
 #include "console_log.h"
 #include "zephyra/gl.h"
+#include "zephyra/interface_language.h"
+#include "interface_smoke.h"
 #include <iomanip>
 namespace ui = ImGui;
 static Path env(const char *key, Path fallback = {}) {
@@ -119,10 +121,10 @@ struct Library {
             browse = catalog.parent_path();
             if (!fs::is_directory(browse))
                 browse = fs::current_path();
-            ui::OpenPopup("Browse");
+            ui::OpenPopup(label("Browse"));
         }
         ui::SetNextWindowSize({680, 490}, ImGuiCond_Appearing);
-        if (ui::BeginPopupModal("Browse", nullptr)) {
+        if (ui::BeginPopupModal(label("Browse"), nullptr)) {
             if (button(".."))
                 browse = browse.parent_path();
             ui::SameLine();
@@ -176,53 +178,14 @@ struct Library {
         if (worker.joinable())
             worker.join();
     }
-    const char *tr(const char *key) {
-        static const char *const rows[][3] = {
-            {"Browse...", "Обзор...", "参照..."},
-            {"Use folder", "Выбрать папку", "フォルダーを選択"},
-            {"Add a project in Library.", "Добавьте проект в библиотеку.",
-             "ライブラリにプロジェクトを追加してください。"},
-            {"Working...", "Выполняется...", "処理中..."},
-            {"Done", "Готово", "完了"},
-            {"Review installation", "Проверьте состав установки", "インストール内容を確認"},
-            {"Packages", "Пакеты", "パッケージ"},
-            {"Required / free", "Требуется / свободно", "必要容量と空き容量"},
-            {"Cancel", "Отмена", "キャンセル"},
-            {"Library", "Библиотека", "ライブラリ"},
-            {"Assets", "Ассеты", "アセット"},
-            {"Updates", "Обновления", "更新"},
-            {"Engines & Plugins", "Движки и плагины", "エンジンとプラグイン"},
-            {"Open local catalog", "Открыть каталог", "カタログを開く"},
-            {"Launch editor", "Запустить редактор", "エディターを起動"},
-            {"+   Install engine", "+   Установить движок", "+   エンジンを追加"},
-            {"Add project", "Добавить проект", "プロジェクトを追加"},
-            {"Open project", "Открыть проект", "プロジェクトを開く"},
-            {"Install / Update", "Установить / обновить", "インストール・更新"},
-            {"Install plugins for selected engine", "Установить плагины", "プラグインをインストール"},
-            {"Roll back", "Откатить", "元に戻す"},
-            {"Remove engine", "Удалить движок", "エンジンを削除"},
-            {"Refresh assets", "Обновить список", "一覧を更新"},
-            {"Install local ZIP", "Установить из ZIP", "ZIPから追加"},
-            {"Install into project", "Установить в проект", "プロジェクトに追加"},
-            {"Refresh online", "Обновить каталог", "カタログを更新"},
-            {"Update Hub", "Обновить Hub", "Hubを更新"},
-            {"Retry remaining", "Повторить оставшиеся", "残りを再試行"},
-            {"ENGINE VERSIONS", "ВЕРСИИ ДВИЖКА", "エンジンのバージョン"},
-            {"MY PROJECTS", "МОИ ПРОЕКТЫ", "マイプロジェクト"},
-            {"AVAILABLE ENGINES    /    Select optional plugins before installation",
-             "Доступные версии и дополнительные плагины", "利用可能なエンジンと追加プラグイン"},
-        };
-        for (auto &r : rows)
-            if (!strcmp(r[0], key))
-                return r[lang];
-        return key;
-    }
+    const char *tr(const char *key) {return z_interface_text(lang,nullptr,key);}
+    const char *label(const char *key){static thread_local Str labels[32];static thread_local unsigned index;auto &value=labels[index++%32];value=tr(key);value+="###";value+=key;return value.c_str();}
     bool button(const char *key, bool primary = false) {
         if (primary) {
             ui::PushStyleColor(ImGuiCol_Button, IM_COL32(255, 195, 59, 255));
             ui::PushStyleColor(ImGuiCol_Text, IM_COL32(20, 20, 20, 255));
         }
-        bool pressed = ui::Button(tr(key));
+        bool pressed = ui::Button(label(key));
         if (primary)
             ui::PopStyleColor(2);
         return pressed;
@@ -380,13 +343,13 @@ struct Library {
                            p.at("version").get<Str>().c_str(), length / 1048576.);
         }
         auto available = fs::space(plan.root).available;
-        ui::TextWrapped("Install location: %s",plan.root.u8string().c_str());
+        ui::TextWrapped(tr("Install location: %s"),plan.root.u8string().c_str());
         ui::Text("%s   %.2f MiB", tr("Packages"), bytes / 1048576.);
         ui::Text("%s   %.2f MiB / %.2f MiB", tr("Required / free"), (bytes + space) / 1048576.,
                  available / 1048576.);
         ui::BeginDisabled(available < bytes + space);
 #ifdef _WIN32
-        ui::Checkbox("Open .zproject files with Zephyra",&associate_projects);
+        ui::Checkbox(label("Open .zproject files with Zephyra"),&associate_projects);
 #endif
         bool go = button(first ? "Retry remaining" : "Install / Update", true);
         ui::EndDisabled();
@@ -459,7 +422,7 @@ struct Library {
                 return;
             }
             worker.join();
-            message = failure.empty() ? tr("Done") : failure;
+            message = failure.empty() ? "Done" : failure;
             if (!failure.empty() && next < plan.packages.size())
                 reviewing = true;
             else {
@@ -475,7 +438,7 @@ struct Library {
             refresh();
         }
         if (reviewing) {
-            ui::TextWrapped("%s", message.c_str());
+            ui::TextWrapped("%s", tr(message.c_str()));
             review();
             return;
         }
@@ -506,20 +469,20 @@ struct Library {
                 tab = i;
         }
         ui::Separator();
-        ui::TextWrapped("%s", message.c_str());
+        ui::TextWrapped("%s", tr(message.c_str()));
         picker();
         ui::SameLine();
         ui::SetNextItemWidth(-1);
-        ui::InputTextWithHint("##path", "Project folder, index.json or ZIP", path, sizeof path);
+        ui::InputTextWithHint("##path", tr("Project folder, index.json or ZIP"), path, sizeof path);
         if (tab == 1) {
-            ui::TextWrapped("Installation library: %s",root.u8string().c_str());
+            ui::TextWrapped(tr("Installation library: %s"),root.u8string().c_str());
             if(button("Choose installation location...")) {
                 auto chosen=systemPicker(true);
                 if(chosen.available && !chosen.path.empty()) {
                     installRoot(chosen.path);
-                } else if(!chosen.available) { browse=root; choose_install_root=true; ui::OpenPopup("Browse"); }
+                } else if(!chosen.available) { browse=root; choose_install_root=true; ui::OpenPopup(label("Browse")); }
             }
-            ui::TextWrapped("Selected engine: %s",engine.u8string().c_str());
+            ui::TextWrapped(tr("Selected engine: %s"),engine.u8string().c_str());
         }
         if (tab == 0) {
             ui::TextUnformatted(tr("ENGINE VERSIONS"));
@@ -545,7 +508,7 @@ struct Library {
             ui::SameLine();
             if (button("Open project") && !projects.empty())
                 open(projects.at(project).folder.u8string());
-            ui::InputTextWithHint("##filter", "Search", filter, sizeof filter);
+            ui::InputTextWithHint("##filter", tr("Search"), filter, sizeof filter);
             Str toOpen;
             if (ui::BeginTable("gallery", std::max(1, int(ui::GetContentRegionAvail().x / 225)))) {
                 for (int i = 0; i < int(projects.size()); ++i) {
@@ -591,7 +554,7 @@ struct Library {
                         auto dest=location(engine.parent_path().parent_path(),p,v);
                         present=!installed(dest).empty();
                     }
-                    if (ui::Checkbox((id + (present?"   [Installed]":"   [Optional]") + "   [Beta]   " + p.at("engine").get<Str>()).c_str(), &on)) {
+                    if (ui::Checkbox((id + (present?tr("   [Installed]"):tr("   [Optional]")) + "   [Beta]   " + p.at("engine").get<Str>()).c_str(), &on)) {
                         if (on)
                             selected.insert(id);
                         else
@@ -663,12 +626,12 @@ struct Library {
                     }
                 }
                 if (button("Roll back"))
-                    ui::OpenPopup("Rollback?");
+                    ui::OpenPopup(label("Rollback?"));
                 ui::SameLine();
                 if (button("Remove engine"))
-                    ui::OpenPopup("Remove?");
+                    ui::OpenPopup(label("Remove?"));
                 for (auto title : {"Rollback?", "Remove?"})
-                    if (ui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+                    if (ui::BeginPopupModal(label(title), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
                         ui::TextUnformatted(engine.u8string().c_str());
                         bool yes = ui::Button("Confirm");
                         ui::SameLine();
@@ -702,14 +665,14 @@ struct Library {
                 return;
             }
             auto &target = projects.at(project);
-            if (ui::BeginCombo("Project", target.name.c_str())) {
+            if (ui::BeginCombo(label("Project"), target.name.c_str())) {
                 for (int i = 0; i < int(projects.size()); i++)
                     if (ui::Selectable(projects[i].name.c_str()))
                         project = i;
                 ui::EndCombo();
             }
             static char query[128] = {};
-            ui::InputTextWithHint("##assets", "Search assets and categories", query, sizeof query);
+            ui::InputTextWithHint("##assets", tr("Search assets and categories"), query, sizeof query);
             for (auto &p : assets)
                 if (!v.empty() && p["engine"] == v && p["dependencies"].empty() &&
                     (p["kind"] == "assets" || p["kind"] == "plugin")) {
@@ -755,6 +718,7 @@ int main(int argc, char **argv) try {
     if (arg == "--test-ux" && argc == 3) { testHubUx(exe,fs::absolute(fs::u8path(argv[2]))); return 0; }
     if (arg == "--test-online-catalog") { testReleaseCatalog(); return 0; }
     if (arg == "--check-online") { StarterJob job; std::cout << onlineCatalog(job).dump(2) << "\n"; return 0; }
+    if(arg=="--test-package-lifecycle"){testPackageLifecycle();return 0;}
     if (arg == "--test-recovery") { testRecovery(); return 0; }
     if (arg == "--test-module-updates" && argc == 5) {
         testModuleUpdates(fs::absolute(fs::u8path(argv[2])), fs::absolute(fs::u8path(argv[3])), fs::absolute(fs::u8path(argv[4])));
@@ -803,7 +767,7 @@ int main(int argc, char **argv) try {
     if (!win)
         return 2;
     h.window=win;
-    h.startup_refresh = arg != "--smoke";
+    h.startup_refresh = arg != "--smoke" && arg != "--smoke-interface";
     z_window_set_decorated(win,false);
     z_window_set_vsync(win, true);
     ui::CreateContext();
@@ -841,6 +805,7 @@ int main(int argc, char **argv) try {
         ui::NewFrame();
         imgui_platform_apply_cursor();
         h.draw();
+        if(arg=="--smoke-interface"){if(frames<2)z_window_focus(win);h.lang=(frames/12)%3;interface_smoke_frame(frames,h.lang);if(++frames==36)h.quit=true;}
         ui::Render();
         int w, height;
         z_window_size(win, &w, &height);

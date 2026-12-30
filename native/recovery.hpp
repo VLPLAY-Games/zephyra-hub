@@ -105,7 +105,10 @@ static void recoverLibrary(const Path &root) {
             if (name != Str("engines") || installed(dest).empty()) continue;
             auto sdk = dest / "sdk";
             if (fs::is_directory(sdk) && !fs::is_symlink(sdk))
-                for (auto target : {"linux", "windows", "switch"}) recoverSwap(sdk / target);
+                for (auto target : {"linux", "windows", "switch", "native"}) {
+                    recoverSwap(sdk / target);
+                    if(fs::is_directory(sdk/target)&&!fs::is_symlink(sdk/target))recoverSwap(sdk/target/"aot");
+                }
             for (auto part : {"core", "render", "audio", "physics", "ui", "editor", "player"}) {
 #ifdef _WIN32
                 Path module = dest / (Str("zephyra_") + part + ".dll");

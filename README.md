@@ -114,6 +114,10 @@ remain a separate optional installation.
 
 Choose an installation library in Engines & Plugins; its path is displayed before download and earlier locations remain discoverable. Launching the editor minimizes Hub to the taskbar without terminating it. Online engine/asset catalogs refresh at startup; Update Hub is offered only for a newer version. Native file/folder dialogs are preferred, with an internal fallback.
 
-Windows native AOT is an optional `aot-windows-native` package, separate from prebuilt cross exporters. Install it for the selected engine, then enable C11 AOT in Build Game for Windows (native). Matching Release/Debug and Mixed/2D/3D players are supported. The desktop module ABI is Linux 4 / MinGW Windows 5 in this test checkpoint; install complete matching engine packages.
+Windows native AOT is an optional `aot-windows-native` package, separate from prebuilt cross exporters. Install it for the selected engine, then enable C11 AOT in Build Game for Windows (native). Matching Release/Debug and Mixed/2D/3D players are supported. The desktop module ABI is Linux 10 / MinGW Windows 11 in this test checkpoint; install complete matching engine packages.
 
 Automated checks cover launch arguments (including no project), Unicode installation paths, persisted discovery across locations, online catalog validation, recovery and package installation. All distributed development builds remain TEST ONLY prereleases.
+
+Interface translations now use the matching engine SDK built-in catalog (English, Russian and Japanese). Rebuild the engine SDK before rebuilding this Hub revision. Native package lifecycle and recovery tests cover patch updates, parallel minor lines, rollback, cancellation/retry and nested AOT kit recovery; Windows metadata replacement uses atomic replacement of existing files.
+
+The current catalog has 1,399 built-in English/Russian/Japanese rows. Language selection persists across application restarts; captions retain stable widget identities when switching languages. Package diagnostics translate at display time while filenames and external diagnostic details remain unchanged. `--smoke-interface` runs the shared bundled-font and composition/commit fixture; physical OS IME checks remain part of platform acceptance.

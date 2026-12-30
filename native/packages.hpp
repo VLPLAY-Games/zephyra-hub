@@ -32,7 +32,13 @@ static void writeJson(const Path &p, const Json &obj) {
     out << obj.dump(2);
     out.close();
     std::error_code ec;
-    if (out) fs::rename(temp, p, ec);
+    if(out) {
+#ifdef _WIN32
+        if(!MoveFileExW(temp.c_str(),p.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))ec=std::error_code(GetLastError(),std::system_category());
+#else
+        fs::rename(temp,p,ec);
+#endif
+    }
     if (!out || ec) {
         fs::remove(temp, ec);
         throw std::runtime_error("Cannot save " + p.u8string());
